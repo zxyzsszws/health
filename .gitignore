@@ -1,0 +1,18 @@
+# 依赖与构建产物
+node_modules/
+dist/
+
+# 本地截图与调试产物
+.shots/
+
+# 设计素材原图（成品已压缩至 frontend/src/assets/images）
+vibe_images/
+
+# 编辑器
+.idea/
+.vscode/
+
+# 日志与系统文件
+*.log
+.DS_Store
+Thumbs.db
