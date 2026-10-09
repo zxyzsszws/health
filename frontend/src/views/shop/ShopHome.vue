@@ -604,9 +604,32 @@ onMounted(() => {
   grid-auto-columns: minmax(258px, 1fr);
   gap: 14px;
   overflow-x: auto;
-  padding-bottom: 8px;
+  padding-bottom: 10px;
   scroll-snap-type: x mandatory;
   scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+
+  // 横向轨道滚动条：细轨道 + 胶囊滑块，跟随主题色
+  &::-webkit-scrollbar {
+    height: 6px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: var(--radius-pill);
+    background: var(--line-2);
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: var(--brand-line);
+  }
+
+  &::-webkit-scrollbar-button {
+    display: none;
+  }
 
   > li {
     scroll-snap-align: start;
