@@ -1,0 +1,300 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import Icon from '@/components/Icon.vue';
+import type { Product } from '@/types/shop';
+import { useCartStore } from '@/stores/cart';
+import { compactCount, yuan } from '@/utils/format';
+
+const props = defineProps<{ product: Product; wide?: boolean; compact?: boolean }>();
+const cart = useCartStore();
+const liked = ref(false);
+
+const saving = computed(() =>
+  props.product.listPrice ? props.product.listPrice - props.product.price : 0
+);
+</script>
+
+<template>
+  <article class="pcard" :class="{ wide, compact }">
+    <div class="pmedia">
+      <img :src="product.image" :alt="product.imageAlt" loading="lazy" />
+      <button
+        v-if="!compact"
+        class="like"
+        type="button"
+        :class="{ on: liked }"
+        :aria-label="liked ? '取消收藏' : '收藏'"
+        @click="liked = !liked"
+      >
+        <Icon name="star" :size="14" :weight="liked ? 'fill' : 'regular'" />
+      </button>
+      <span v-if="saving && !compact" class="save-off">省 ¥{{ yuan(saving) }}</span>
+    </div>
+
+    <div class="pbody">
+      <h3 class="pname">{{ product.name }}</h3>
+      <p v-if="!compact" class="psub">{{ product.subtitle }}</p>
+
+      <div v-if="!compact" class="ptags">
+        <span v-for="t in product.tags" :key="t" class="tag">{{ t }}</span>
+      </div>
+
+      <div class="pfoot">
+        <p class="pprice">
+          <span class="price num"><i class="sym">¥</i>{{ yuan(product.price) }}</span>
+          <span v-if="product.listPrice" class="price old num">¥{{ yuan(product.listPrice) }}</span>
+        </p>
+        <p v-if="!compact" class="pmeta">
+          <Icon name="star" :size="12" weight="fill" />
+          <span class="num">{{ product.rating.toFixed(1) }}</span>
+          <span class="dot"></span>
+          <span>已售 {{ compactCount(product.sold) }}</span>
+        </p>
+      </div>
+
+      <div v-if="!compact" class="pact">
+        <button class="btn primary sm add" type="button" @click="cart.add(product)">
+          <Icon name="cart-simple" :size="14" />
+          <span>加入购物车</span>
+        </button>
+        <RouterLink to="/ai/tongue" class="ask">看体质匹配</RouterLink>
+      </div>
+      <button v-else class="btn primary sm add" type="button" @click="cart.add(product)">
+        <Icon name="cart-simple" :size="14" />
+        <span>加入购物车</span>
+      </button>
+    </div>
+  </article>
+</template>
+
+<style scoped lang="scss">
+.pcard {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.24s var(--ease), box-shadow 0.24s var(--ease),
+    transform 0.24s var(--ease);
+
+  &:hover {
+    transform: translateY(-3px);
+    border-color: var(--brand-line);
+    box-shadow: var(--shadow-md);
+
+    .pmedia img {
+      transform: scale(1.045);
+    }
+  }
+
+  &.wide {
+    flex-direction: row;
+
+    .pmedia {
+      width: 148px;
+      flex: none;
+      height: auto;
+    }
+
+    .pbody {
+      padding: 14px 16px;
+    }
+  }
+
+  &.compact {
+    .pmedia {
+      aspect-ratio: 4 / 3;
+    }
+
+    .pbody {
+      gap: 8px;
+      padding: 11px 12px 12px;
+    }
+
+    .pname {
+      font-size: 13.5px;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
+
+    .pprice .price:not(.old) {
+      font-size: 17px;
+    }
+
+    .add {
+      width: 100%;
+      justify-content: center;
+    }
+  }
+}
+
+.pmedia {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: var(--surface-3);
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.5s var(--ease);
+  }
+}
+
+.like {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--ink-3);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s, color 0.2s;
+
+  &:hover,
+  &.on {
+    color: var(--trade);
+    opacity: 1;
+  }
+}
+
+.pcard:hover .like,
+.like.on {
+  opacity: 1;
+}
+
+.save-off {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--trade);
+  color: #fff6f3;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.pbody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  flex: 1;
+}
+
+.pname {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.psub {
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ptags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 20px;
+}
+
+.pfoot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.pprice {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+
+  .price:not(.old) {
+    font-size: 20px;
+  }
+
+  .old {
+    font-size: 12px;
+  }
+}
+
+.pmeta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+
+  :deep(svg) {
+    color: var(--brand);
+  }
+
+  .dot {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--line-2);
+  }
+}
+
+.pact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+
+  .add {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .ask {
+    flex: none;
+    font-size: 12px;
+    color: var(--ink-3);
+
+    &:hover {
+      color: var(--brand);
+    }
+  }
+}
+
+@media (max-width: 640px) {
+  .pcard.wide {
+    flex-direction: column;
+
+    .pmedia {
+      width: 100%;
+    }
+  }
+
+  .pact .ask {
+    display: none;
+  }
+}
+</style>
