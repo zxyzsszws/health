@@ -1,0 +1,147 @@
+@use './variables.scss' as v;
+
+:root {
+  --ink: #{v.$ink};
+  --ink-deep: #{v.$ink-deep};
+  --paper: #{v.$paper};
+  --surface: #{v.$surface};
+  --cinnabar: #{v.$cinnabar};
+  --cinnabar-deep: #{v.$cinnabar-deep};
+  --jade: #{v.$jade};
+  --line: #{v.$line};
+  --text-1: #{v.$text-1};
+  --text-2: #{v.$text-2};
+  --text-3: #{v.$text-3};
+  --el-wood: #{v.$el-wood};
+  --el-fire: #{v.$el-fire};
+  --el-earth: #{v.$el-earth};
+  --el-metal: #{v.$el-metal};
+  --el-water: #{v.$el-water};
+
+  /* Element Plus 主题定制 */
+  --el-color-primary: #{v.$cinnabar};
+  --el-color-primary-light-3: #c4655b;
+  --el-color-primary-light-5: #d08880;
+  --el-color-primary-light-7: #dcaba5;
+  --el-color-primary-light-8: #e4c0bb;
+  --el-color-primary-light-9: #f0dbd8;
+  --el-color-primary-dark-2: #{v.$cinnabar-deep};
+  --el-border-radius-base: 4px;
+  --el-font-family: #{v.$sans};
+  --el-text-color-regular: #{v.$text-1};
+  --el-text-color-secondary: #{v.$text-2};
+  --el-border-color: rgba(18, 58, 60, 0.2);
+  --el-border-color-lighter: rgba(18, 58, 60, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: v.$paper;
+  color: v.$text-1;
+  font-family: v.$sans;
+  font-size: v.$fs-14;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: v.$serif;
+  font-weight: 600;
+  color: v.$ink;
+  margin: 0;
+  letter-spacing: 0.01em;
+}
+
+.num-display {
+  font-family: v.$serif;
+  font-weight: 600;
+  font-feature-settings: 'tnum';
+}
+
+.num-data {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 面板：平白无投影，靠底色区分层级 */
+.panel {
+  background: v.$surface;
+  border-radius: v.$radius-card;
+  padding: 22px 24px;
+}
+
+.panel-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 16px;
+
+  h3 {
+    font-size: v.$fs-20;
+  }
+
+  .sub {
+    font-size: v.$fs-12;
+    color: v.$text-3;
+  }
+}
+
+/* 逐行读的内容才画线：处方式列表 */
+.rule-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  > li {
+    padding: 11px 0;
+    border-bottom: 1px solid v.$line;
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+
+    &:last-child {
+      border-bottom: none;
+    }
+  }
+}
+
+.tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: v.$radius-chip;
+  font-size: v.$fs-12;
+  line-height: 20px;
+  background: rgba(18, 58, 60, 0.07);
+  color: v.$text-2;
+}
+
+::selection {
+  background: rgba(181, 66, 54, 0.18);
+}
+
+:focus-visible {
+  outline: 2px solid v.$cinnabar;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

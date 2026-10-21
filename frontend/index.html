@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="海屋筹 - 中医养生与家庭健康监测电商平台 UI Demo" />
+    <title>海屋筹 · 健康商城</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2314497a'/><g fill='none' stroke='%23f1f7fd' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'><path d='M3.6 13 16 4.6 28.4 13'/><path d='M11 16.4v7'/><path d='M16 14.6v8.8'/><path d='M21 17.6v5.8'/><path stroke-width='2.2' d='M3.4 28q2.5-2.3 5 0t5 0 5 0 5 0 5 0'/></g></svg>"
+    />
+    <script>
+      (function () {
+        var saved = localStorage.getItem('haiwu-theme');
+        var forced = new URLSearchParams(location.search).get('theme');
+        var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var theme = forced || saved || (prefersDark ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,6 +1,7 @@
 # 依赖与构建产物
 node_modules/
 dist/
+target/
 
 # 本地截图与调试产物
 .shots/
@@ -16,3 +17,7 @@ vibe_images/
 *.log
 .DS_Store
 Thumbs.db
+
+# 本地环境变量与容器口令（compose 用），只提交 .env.example
+.env
+.env.local

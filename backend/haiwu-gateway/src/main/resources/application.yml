@@ -1,0 +1,42 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: haiwu-gateway
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+    gateway:
+      routes:
+            - id: haiwu-user
+              uri: lb://haiwu-user
+              predicates:
+                - Path=/api/v1/user/**
+            - id: haiwu-shop
+              uri: lb://haiwu-shop
+              predicates:
+                - Path=/api/v1/shop/**
+            - id: haiwu-health
+              uri: lb://haiwu-health
+              predicates:
+                - Path=/api/v1/health/**
+            - id: haiwu-ai
+              uri: lb://haiwu-ai
+              predicates:
+                - Path=/api/v1/ai/**
+            - id: haiwu-community
+              uri: lb://haiwu-community
+              predicates:
+                - Path=/api/v1/community/**
+      httpclient:
+        # 网关超时必须大于下游所有服务，见后端技术方案 §六.4
+        connect-timeout: 3000
+        response-timeout: 10s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

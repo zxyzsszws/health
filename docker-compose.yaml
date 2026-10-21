@@ -1,0 +1,271 @@
+# =============================================================
+# 海屋筹 — 本地开发基础设施
+# 版本基线来自 后端技术方案.md：Nacos 2.3.2 / Seata 2.0.0 /
+# RabbitMQ 4.2.x / Sentinel 1.8.6 / Redis 7.2 / MySQL 8.0.x
+#
+# 镜像源现状（实测）：守护进程配了加速站 docker.1ms.run / docker.m.daocloud.io，
+# 无代理。因此 Docker Hub 的镜像能拉；`docker manifest inspect` 会超时（它绕开加速站
+# 直连 registry-1.docker.io）；quay.io 不在加速覆盖范围内，MinIO 官方源取不到 —— 见下方
+# minio 服务的说明。
+#
+# 用法（按阶段起，别一次全拉，Windows 上很吃内存）：
+#   P0–P2  docker compose up -d                                  # mysql + redis + nacos
+#   P3 起   docker compose --profile media up -d                  # 加 minio（舌象/帖子媒体上传）
+#   P5 起   docker compose --profile tx --profile observe up -d    # 加分布式事务、消息队列与链路追踪
+#   全停    docker compose --profile media --profile tx --profile observe down
+#   清数据  docker compose down -v                                # 会删掉 mysql/minio 卷，需重新跑 init
+#
+# 关于媒体存储的取舍：这里用 MinIO 只是为了给本地一个 S3 协议端点。应用侧要按
+# S3 客户端写，别写 MinIO 专有逻辑；生产上真对象存储（OSS）时，MinIO 与 OSS 的
+# 差异恰好落在路径风格与凭据注入这些细节上，本地跑通不代表上云可用。
+#
+# 安全：密码全是本地开发默认值，端口只绑 127.0.0.1，不暴露局域网。
+#       需要改密码就复制 .env.example 为 .env（.env 已被 gitignore）。
+# =============================================================
+
+name: haiwu-infra
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+networks:
+  haiwu:
+    name: haiwu
+
+services:
+  # -----------------------------------------------------------
+  # MySQL 8.0 — 五服务分库后的唯一实例（haiwu_user / haiwu_health /
+  # haiwu_ai / haiwu_community / haiwu_shop）
+  # -----------------------------------------------------------
+  mysql:
+    image: mysql:8.0.39
+    container_name: haiwu-mysql
+    command:
+      - --character-set-server=utf8mb4
+      # DDL 全表显式指定 utf8mb4_0900_ai_ci，服务端默认值保持一致，避免 init 脚本外的连接落错排序规则
+      - --collation-server=utf8mb4_0900_ai_ci
+      # 列类型是 datetime（无时区），CURRENT_TIMESTAMP 默认值依赖服务端时区
+      - --default-time-zone=+08:00
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=300
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Haiwu@Dev2026}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 首次启动按文件名顺序执行。注意：mysql/init 目前是单库（haiwu_health）形态，
+      # 拆成 5 份建库脚本后这里的挂载点随之改为 ./mysql/schemas
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # 读容器内的 MYSQL_ROOT_PASSWORD，不在这里重复一遍密码，避免 .env 覆盖后误判不健康
+      test: ["CMD-SHELL", 'mysqladmin ping -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}"']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    restart: unless-stopped
+    networks: [haiwu]
+    logging: *default-logging
+
+  # -----------------------------------------------------------
+  # Redis 7.2 — 缓存 + 分布式锁 + 验证码/Token 黑名单
+  # 本机已装有 Redis 5.0 二进制，这里走容器起 7.2，避开 RESP 协议差异
+  # -----------------------------------------------------------
+  redis:
+    image: redis:7.2-alpine
+    container_name: haiwu-redis
+    command: sh -c 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-Haiwu@Dev2026}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", 'redis-cli -a "$${REDIS_PASSWORD}" ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+    networks: [haiwu]
+    logging: *default-logging
+
+  # -----------------------------------------------------------
+  # Nacos 2.3.2 — 注册中心 + 配置中心（standalone，内嵌 derby）
+  # 生产要多节点 + MySQL 持久化，这里只为本地起一个能用
+  # -----------------------------------------------------------
+  nacos:
+    image: nacos/nacos-server:v2.3.2
+    container_name: haiwu-nacos
+    environment:
+      MODE: standalone
+      # 关闭鉴权，方便本地联调；若要开，NACOS_AUTH_TOKEN 等三项必须同时配齐
+      NACOS_AUTH_ENABLE: "false"
+      JVM_XMS: 256m
+      JVM_XMX: 512m
+      JVM_XMN: 128m
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:8848:8848"
+      # 客户端 gRPC 端口 = 主端口 + 1000 / +1001，Spring Cloud Alibaba 2023 必连
+      - "127.0.0.1:9848:9848"
+      - "127.0.0.1:9849:9849"
+    volumes:
+      - nacos-data:/home/nacos/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8848/nacos/ > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks: [haiwu]
+    logging: *default-logging
+
+  # -----------------------------------------------------------
+  # MinIO — 本地 S3 协议端点（舌象照片 / 帖子媒体 / 商品图）
+  #
+  # 为什么不是官方镜像：MinIO 已停止在 Docker Hub 发布（实测 hub.docker.com 上
+  # minio/minio 返回 object not found），官方主源迁到 quay.io/minio/minio，而本机
+  # 加速站不覆盖 quay（拉取报 EOF）。这里退回第三方重建的 elestio/minio。
+  #
+  # 两条已核实的代价：
+  #   1) 非官方构建 —— 内容确认是上游源码编译（内含 RELEASE.2025-09-07T16-13-09Z、
+  #      AGPL 版权、带官方 MINIO_UPDATE_MINISIGN_PUBKEY），但没有 MinIO 的发布渠道
+  #      背书。仅用于本地开发，别拿它当生产形态。
+  #   2) 该仓库只有 latest 一个 tag，无法像本文件其余镜像那样 pin 版本，不可复现。
+  #      镜像里还预设了 MINIO_ROOT_USER_FILE=access_key 等 file 式取凭据变量；实测
+  #      明文 MINIO_ROOT_USER 仍生效，但这依赖它 entrypoint 的实现细节，不是契约。
+  # -----------------------------------------------------------
+  minio:
+    image: elestio/minio:latest
+    container_name: haiwu-minio
+    profiles: [media]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-haiwu_dev}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-Haiwu@Dev2026}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      # 不能用官方文档里的 `mc ready local`：这个镜像的 MC_CONFIG_DIR=/tmp/.mc 是空的，
+      # 没有 local 别名，该命令必然失败。改打健康端点（实测 200）。
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+    networks: [haiwu]
+    logging: *default-logging
+
+  # -----------------------------------------------------------
+  # RabbitMQ 4.2 — 非核心链路异步化（积分、通知、发帖审核）+ TTL/DLX 延迟投递
+  # 用 management 镜像（自带管理台，端口 15672）。
+  # 注意：官方镜像不含 delayed_message_exchange 插件，延迟投递走 TTL + 死信交换机，
+  #       同一队列只能放同一 TTL（订单 hold 固定 30 分钟，正好适用）。见 后端技术方案.md §四
+  # -----------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:4.2-management
+    container_name: haiwu-rabbitmq
+    profiles: [tx]
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-haiwu}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-Haiwu@Dev2026}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+    networks: [haiwu]
+    logging: *default-logging
+
+  # -----------------------------------------------------------
+  # Seata 2.0.0 — AT 模式协调者（订单 → 扣库存 → 支付跨库事务）
+  # 存储用 file，未接 Nacos 注册；客户端若要走服务发现，见下方注释
+  # -----------------------------------------------------------
+  seata-server:
+    image: seataio/seata-server:2.0.0
+    container_name: haiwu-seata
+    profiles: [tx]
+    environment:
+      SEATA_IP: seata-server
+      SEATA_PORT: 8091
+      STORE_MODE: file
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:8091:8091"
+      - "127.0.0.1:7091:7091"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [haiwu]
+    logging: *default-logging
+    # 让各服务通过 Nacos 发现 Seata TC 时，取消这段注释并同步改
+    # 客户端 seata.registry.type=nacos / seata.registry.nacos.server-addr=nacos:8848
+    #   SPRING_APPLICATION_JSON: >-
+    #     {"seata":{"registry":{"type":"nacos","nacos":{"server-addr":"nacos:8848","application":"seata-server"}}}}
+
+  # -----------------------------------------------------------
+  # Sentinel 1.8.6 控制台 — 限流规则下发与观测
+  # 注意： bladex/sentinel-dashboard 是社区镜像，不是官方发布物；
+  #       拉取失败时改 latest 或自建镜像
+  # -----------------------------------------------------------
+  sentinel-dashboard:
+    image: bladex/sentinel-dashboard:1.8.6
+    container_name: haiwu-sentinel
+    profiles: [tx]
+    environment:
+      JAVA_OPTS: "-Dserver.port=8858 -Dspring.cloud.sentinel.dashboard=8858 -Xms256m -Xmx512m"
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:8858:8858"
+    restart: unless-stopped
+    networks: [haiwu]
+    logging: *default-logging
+
+  # -----------------------------------------------------------
+  # Zipkin — 链路追踪收集端（Micrometer Tracing 的 brave 后端）
+  # -----------------------------------------------------------
+  zipkin:
+    image: openzipkin/zipkin:3
+    container_name: haiwu-zipkin
+    profiles: [observe]
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:9411:9411"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9411/ > /dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+    networks: [haiwu]
+    logging: *default-logging
+
+volumes:
+  mysql-data:
+  redis-data:
+  nacos-data:
+  minio-data:
+  rabbitmq-data:

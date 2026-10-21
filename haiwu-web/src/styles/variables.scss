@@ -1,0 +1,50 @@
+// 设计 Token —— 海屋筹 · 玄青 / 雾白 / 朱砂
+// 色彩：墨青为主，朱砂为全站唯一强调色；数据色以五行为定色
+
+// —— 基色 ——
+$ink: #123a3c; // 墨青：侧栏、标题
+$ink-deep: #0d2e30;
+$ink-soft: #2e4b4c;
+$paper: #f3f5f1; // 雾白：页面底
+$surface: #fbfcf9; // 面板底
+$surface-flat: #ffffff;
+$cinnabar: #b54236; // 朱砂：仅用于动作与首位体质
+$cinnabar-deep: #96332a;
+$jade: #6a9c7f; // 苍玉：正向反馈
+$line: rgba(18, 58, 60, 0.14); // 界线，只用于须逐行读的内容
+$line-strong: rgba(18, 58, 60, 0.26);
+$text-1: #1c2b29;
+$text-2: #53645f;
+$text-3: #7d8b86;
+
+// —— 五行数据色（九体质 / 图表）——
+$el-wood: #6a9c7f; // 木·苍
+$el-fire: #b54236; // 火·赤
+$el-earth: #c8a34b; // 土·黄
+$el-metal: #9aa097; // 金·素
+$el-water: #2e5b6f; // 水·玄
+
+// —— 字体 ——
+$serif: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+$sans: 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+$mono-num: 'Tabular Nums';
+
+// —— 尺度 ——
+$rail-w: 232px;
+$content-max: 1180px;
+$radius-card: 6px;
+$radius-chip: 3px;
+
+// —— 排版刻度 ——
+$fs-12: 12px;
+$fs-13: 13px;
+$fs-14: 14px;
+$fs-16: 16px;
+$fs-20: 20px;
+$fs-28: 28px;
+$fs-40: 40px;
+$fs-56: 56px;
+
+@mixin hairline-x {
+  border-bottom: 1px solid $line;
+}
