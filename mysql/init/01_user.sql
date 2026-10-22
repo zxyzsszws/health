@@ -11,6 +11,9 @@
 --            （等级阈值进 SYS_CONFIG，积分流水与消息中心为 v2 增量表）
 -- =============================================================
 
+-- docker-entrypoint-initdb.d 每个 .sql 单独起一个 mysql 客户端会话，
+-- 00_database.sql 的 SET NAMES 不会带到本文件，必须各自声明，否则中文字面量按 latin1 双重编码
+SET NAMES utf8mb4;
 USE haiwu_user;
 
 -- -------------------------------------------------------------
@@ -117,7 +120,7 @@ CREATE TABLE ADDRESS (
   postcode     varchar(12)  NULL COMMENT '邮编',
   address_tag  varchar(16)  NULL COMMENT '地址标签 家/公司/父母 或自定义',
   is_default   tinyint      NOT NULL DEFAULT 0 COMMENT '是否默认地址 0 否 1 是',
-  default_uk   bigint GENERATED ALWAYS AS (IF(is_default = 1, user_id, NULL)) STORED COMMENT '生成列：默认地址唯一性载体',
+  default_uk   bigint GENERATED ALWAYS AS (IF(is_default = 1, user_id, NULL)) VIRTUAL COMMENT '生成列：默认地址唯一性载体；须 VIRTUAL——基列 user_id 带 ON DELETE CASCADE，MySQL 不允许 STORED 生成列的基列做级联删除',
   created_at   datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at   datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   deleted_at   datetime     NULL COMMENT '软删除时间',
@@ -182,7 +185,7 @@ CREATE TABLE USER_TOKEN (
 CREATE TABLE SYS_CONFIG (
   id           bigint       NOT NULL AUTO_INCREMENT COMMENT '主键',
   config_key   varchar(64)  NOT NULL COMMENT '配置键',
-  config_value varchar(255) NOT NULL COMMENT '配置值，字符串存储',
+  config_value varchar(2048) NOT NULL COMMENT '配置值，字符串存储；json 类（体质量表）整块存放，故宽于普通标量',
   value_type   varchar(16)  NOT NULL DEFAULT 'string' COMMENT '解析类型 int/decimal/string/bool/json',
   unit         varchar(16)  NULL COMMENT '单位说明，如 元/件/分钟',
   name         varchar(64)  NOT NULL COMMENT '中文名',

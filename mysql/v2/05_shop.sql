@@ -15,6 +15,8 @@
 --          ORDER_ITEM.quantity、AFTER_SALE.quantity、DELIVERY_OPTION.option_code 补了文档未列的 CHECK。
 -- =============================================================
 
+-- docker-entrypoint-initdb.d 每个 .sql 单独起一个 mysql 客户端会话，必须各自声明字符集
+SET NAMES utf8mb4;
 USE haiwu_health;
 
 -- =============================================================

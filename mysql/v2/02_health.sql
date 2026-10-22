@@ -12,6 +12,8 @@
 --          CARE_PLAN_PRODUCT → HEALTH_REMINDER，满足外键依赖
 -- =============================================================
 
+-- docker-entrypoint-initdb.d 每个 .sql 单独起一个 mysql 客户端会话，必须各自声明字符集
+SET NAMES utf8mb4;
 USE haiwu_health;
 
 -- -------------------------------------------------------------

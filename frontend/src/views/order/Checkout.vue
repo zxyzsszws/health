@@ -1,21 +1,21 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
-import { addresses as seedAddresses, coupons } from '@/api/user';
+import { listAddresses } from '@/api/user-api';
+import { errorMessage } from '@/api/http';
 import { useCartStore } from '@/stores/cart';
 import { useUserStore } from '@/stores/user';
+import { useConfigStore } from '@/stores/config';
 import { useReveal } from '@/composables/useReveal';
-import type { Address } from '@/types/user';
+import type { AddressVO } from '@/types/api';
 import { maskPhone, yuan } from '@/utils/format';
 
 const cart = useCartStore();
 const user = useUserStore();
+const config = useConfigStore();
 const router = useRouter();
 useReveal();
-
-const POINTS_NEED = 200;
-const POINTS_VALUE = 2;
 
 function round2(v: number) {
   return Math.round(v * 100) / 100;
@@ -25,44 +25,33 @@ function pad(n: number) {
   return String(n).padStart(2, '0');
 }
 
-/* ---------- 收货地址 ---------- */
-const list = ref<Address[]>(seedAddresses.map((a) => ({ ...a })));
-const addressId = ref(list.value.find((a) => a.isDefault)?.id ?? list.value[0]?.id ?? '');
+/* ---------- 收货地址（GET /user/address） ---------- */
+const list = ref<AddressVO[]>([]);
+const addressId = ref('');
+const addressLoading = ref(false);
+const addressError = ref('');
 const address = computed(() => list.value.find((a) => a.id === addressId.value) ?? null);
 
-const formOpen = ref(false);
-const formTouched = ref(false);
-const addressNote = ref('');
-const form = ref({ name: '', phone: '', region: '', detail: '' });
-
-const formErrors = computed(() => {
-  const e: Record<string, string> = {};
-  if (!form.value.name.trim()) e.name = '请填写收货人姓名';
-  if (!/^1\d{10}$/.test(form.value.phone.trim())) e.phone = '请填写 11 位手机号，演示环境不校验真实号段';
-  if (!form.value.region.trim()) e.region = '请填写省市区，例如 浙江省 杭州市 西湖区';
-  if (form.value.detail.trim().length < 5) e.detail = '详细地址至少 5 个字';
-  return e;
-});
-
-function saveAddress() {
-  formTouched.value = true;
-  if (Object.keys(formErrors.value).length) return;
-  const id = `ad-local-${Date.now()}`;
-  list.value.push({
-    id,
-    name: form.value.name.trim(),
-    phone: form.value.phone.trim(),
-    region: form.value.region.trim(),
-    detail: form.value.detail.trim(),
-    tag: '新增',
-    isDefault: false,
-  });
-  addressId.value = id;
-  form.value = { name: '', phone: '', region: '', detail: '' };
-  formTouched.value = false;
-  formOpen.value = false;
-  addressNote.value = '新地址仅保存在当前页面，演示数据不落库';
+async function loadAddresses() {
+  addressLoading.value = true;
+  addressError.value = '';
+  try {
+    list.value = await listAddresses();
+    const preferred = list.value.find((a) => a.isDefault) ?? list.value[0];
+    if (!addressId.value || !list.value.some((a) => a.id === addressId.value)) {
+      addressId.value = preferred?.id ?? '';
+    }
+  } catch (error) {
+    addressError.value = errorMessage(error);
+  } finally {
+    addressLoading.value = false;
+  }
 }
+
+onMounted(() => {
+  void loadAddresses();
+  void config.ensureLoaded();
+});
 
 /* ---------- 商品清单 ---------- */
 const listOpen = ref(true);
@@ -97,33 +86,25 @@ const invoiceText = computed(() => {
   return '不需要发票';
 });
 
-/* ---------- 优惠与抵扣 ---------- */
-const chosenCouponId = computed(() => cart.couponId ?? cart.activeCoupon?.id ?? null);
-const couponOptions = computed(() =>
-  coupons.map((c) => {
-    const ok = c.state === 'unused' && cart.goodsTotal >= c.threshold;
-    const reason =
-      c.state === 'expired' ? '已过有效期' : c.state === 'used' ? '已使用' : ok ? '' : `未满 ${c.threshold} 元门槛`;
-    return { ...c, ok, reason };
-  })
-);
+/* ---------- 积分抵扣 ---------- */
+// 门槛与上限取自 SYS_CONFIG（points_deduct_min_points / points_deduct_max_amount），不再写死 200/2
+const pointsNeed = computed(() => config.pointsDeductMinPoints);
+const pointsValue = computed(() => config.pointsDeductMaxAmount);
 
+const freight = computed(() => cart.freight);
 const payableBeforePoints = computed(() => cart.payTotal);
-const pointsEnough = computed(() => user.points >= POINTS_NEED);
+const pointsEnough = computed(() => user.points >= pointsNeed.value);
 const pointsDisabled = computed(() => payableBeforePoints.value <= 0 || !pointsEnough.value);
 const pointsNote = computed(() => {
   if (payableBeforePoints.value <= 0) return '当前实付为 0，积分抵扣暂不可用。';
-  if (!pointsEnough.value) return `积分不足 ${POINTS_NEED}，当前 ${user.points} 分，无法抵扣。`;
+  if (!pointsEnough.value) return `积分不足 ${pointsNeed.value}，当前 ${user.points} 分，无法抵扣。`;
   return '';
 });
 const pointsOn = ref(false);
 const pointsOff = computed(() =>
-  pointsOn.value && !pointsDisabled.value ? round2(Math.min(POINTS_VALUE, payableBeforePoints.value)) : 0
+  pointsOn.value && !pointsDisabled.value ? round2(Math.min(pointsValue.value, payableBeforePoints.value)) : 0
 );
-const freight = computed(() => cart.freight);
-const payTotal = computed(() =>
-  round2(cart.goodsTotal - cart.discount - pointsOff.value + freight.value)
-);
+const payTotal = computed(() => round2(cart.goodsTotal + freight.value - pointsOff.value));
 const remark = ref('');
 
 /* ---------- 提交 ---------- */
@@ -165,6 +146,7 @@ function finish() {
     blockReason.value = '请选择一个收货地址';
     return;
   }
+  // haiwu-shop 未实现：订单仍为前端快照，字段名对齐 §4.2.6 的响应形状
   const snapshot = {
     orderNo,
     createdAt,
@@ -178,11 +160,11 @@ function finish() {
       qty: l.qty,
     })),
     goodsTotal: cart.goodsTotal,
-    discount: cart.discount,
+    discount: 0,
     pointsOff: pointsOff.value,
     freight: freight.value,
     payTotal: payTotal.value,
-    address: `${a.name} ${maskPhone(a.phone)} · ${a.region} ${a.detail}`,
+    address: `${a.receiver} ${maskPhone(a.phone)} · ${a.regionFullName} ${a.detail}`,
     deliverySlot: slot.value,
     invoice: invoiceText.value,
     remark: remark.value.trim(),
@@ -190,10 +172,9 @@ function finish() {
   try {
     sessionStorage.setItem('haiwu-last-order', JSON.stringify(snapshot));
   } catch {
-    addressNote.value = '浏览器禁用了本地存储，订单快照未能保存';
+    blockReason.value = '浏览器禁用了本地存储，订单快照未能保存';
   }
   cart.removeSelected();
-  cart.couponId = null;
   submitting.value = false;
   router.push({ name: 'order-success', query: { no: orderNo } });
 }
@@ -253,7 +234,12 @@ function finish() {
             <RouterLink to="/user/addresses" class="b-link">编辑地址</RouterLink>
           </header>
 
-          <ul class="ad-list" role="radiogroup" aria-label="收货地址">
+          <p v-if="addressError" class="f-note err-text" role="alert">
+            <Icon name="warning-circle" :size="13" />{{ addressError }}
+            <button class="b-link" type="button" @click="loadAddresses">重试</button>
+          </p>
+
+          <ul v-if="list.length" class="ad-list" role="radiogroup" aria-label="收货地址">
             <li v-for="a in list" :key="a.id">
               <button
                 type="button"
@@ -261,54 +247,29 @@ function finish() {
                 :class="{ on: addressId === a.id }"
                 role="radio"
                 :aria-checked="addressId === a.id"
-                @click="addressId = a.id; addressNote = ''"
+                @click="addressId = a.id"
               >
                 <span class="ad-tick" aria-hidden="true"></span>
                 <span class="ad-main">
                   <span class="ad-line">
-                    <strong>{{ a.name }}</strong>
+                    <strong>{{ a.receiver }}</strong>
                     <span class="num">{{ maskPhone(a.phone) }}</span>
                     <span v-if="a.isDefault" class="chip">默认</span>
-                    <span class="tag tag-jade">{{ a.tag }}</span>
+                    <span v-if="a.addressTag" class="tag tag-jade">{{ a.addressTag }}</span>
                   </span>
-                  <span class="ad-addr">{{ a.region }} {{ a.detail }}</span>
+                  <span class="ad-addr">{{ a.regionFullName }} {{ a.detail }}</span>
                 </span>
               </button>
             </li>
           </ul>
 
-          <button class="add-ad" type="button" @click="formOpen = !formOpen" :aria-expanded="formOpen">
-            <Icon :name="formOpen ? 'x' : 'plus'" :size="14" />
-            <span>{{ formOpen ? '收起' : '添加新地址' }}</span>
-          </button>
-          <p v-if="addressNote" class="note" role="status">{{ addressNote }}</p>
-
-          <div v-if="formOpen" class="ad-form">
-            <div class="fld">
-              <label for="ad-name">收货人</label>
-              <input id="ad-name" v-model="form.name" :class="{ bad: formTouched && formErrors.name }" type="text" placeholder="请输入真实姓名" />
-              <p v-if="formTouched && formErrors.name" class="field-err">{{ formErrors.name }}</p>
-            </div>
-            <div class="fld">
-              <label for="ad-phone">手机号</label>
-              <input id="ad-phone" v-model="form.phone" :class="{ bad: formTouched && formErrors.phone }" type="tel" inputmode="numeric" placeholder="11 位手机号" />
-              <p v-if="formTouched && formErrors.phone" class="field-err">{{ formErrors.phone }}</p>
-            </div>
-            <div class="fld">
-              <label for="ad-region">所在地区</label>
-              <input id="ad-region" v-model="form.region" :class="{ bad: formTouched && formErrors.region }" type="text" placeholder="省 市 区" />
-              <p v-if="formTouched && formErrors.region" class="field-err">{{ formErrors.region }}</p>
-            </div>
-            <div class="fld wide">
-              <label for="ad-detail">详细地址</label>
-              <input id="ad-detail" v-model="form.detail" :class="{ bad: formTouched && formErrors.detail }" type="text" placeholder="街道、楼栋与门牌号" />
-              <p v-if="formTouched && formErrors.detail" class="field-err">{{ formErrors.detail }}</p>
-            </div>
-            <div class="form-act">
-              <button class="btn primary sm" type="button" @click="saveAddress">保存</button>
-              <button class="btn ghost sm" type="button" @click="formOpen = false; formTouched = false">取消</button>
-              <span class="form-tip">演示数据不落库，刷新页面后恢复示例地址</span>
-            </div>
+          <p v-else-if="addressLoading" class="f-note">地址加载中…</p>
+          <div v-else-if="!addressError" class="ad-empty">
+            <p class="f-note">账号下还没有收货地址。</p>
+            <RouterLink to="/user/addresses" class="add-ad">
+              <Icon name="plus" :size="14" />
+              <span>去新增收货地址</span>
+            </RouterLink>
           </div>
         </section>
 
@@ -370,7 +331,7 @@ function finish() {
             </button>
           </div>
           <p class="f-note">
-            普通快递由自营仓发出：{{ freight ? `当前运费 ¥${yuan(freight)}` : '已满 199 元，运费全免' }}
+            普通快递由自营仓发出：{{ freight ? `当前运费 ¥${yuan(freight)}` : `已满 ${cart.freeShippingThreshold} 元，运费全免` }}
           </p>
 
           <h3 class="sub-title">送达时间</h3>
@@ -437,32 +398,13 @@ function finish() {
             <h2><Icon name="ticket" :size="16" /> 优惠与抵扣</h2>
           </header>
 
-          <ul class="cp-list" role="radiogroup" aria-label="优惠券">
-            <li v-for="c in couponOptions" :key="c.id">
-              <button
-                type="button"
-                class="cp"
-                :class="{ on: chosenCouponId === c.id }"
-                role="radio"
-                :aria-checked="chosenCouponId === c.id"
-                :disabled="!c.ok"
-                @click="cart.couponId = c.id"
-              >
-                <span class="cv price num"><i class="sym">¥</i>{{ c.value }}</span>
-                <span class="ctxt">
-                  <strong>{{ c.title }}</strong>
-                  <em>{{ c.line }} · {{ c.scope }}，{{ c.expires }} 到期</em>
-                </span>
-                <span v-if="!c.ok" class="cp-reason">{{ c.reason }}</span>
-                <span v-else class="ctick" aria-hidden="true"></span>
-              </button>
-            </li>
-          </ul>
+          <!-- v1.5 无券能力（8203）：不渲染选券器，只说明降级 -->
+          <p class="f-note">优惠券本期未开通，本单不计优惠。</p>
 
           <div class="row-switch">
             <div class="rs-text">
               <strong>积分抵扣</strong>
-              <em>本单最多可用 {{ POINTS_NEED }} 积分，抵 ¥{{ yuan(POINTS_VALUE) }}</em>
+              <em>本单最多可用 {{ pointsNeed }} 积分，抵 ¥{{ yuan(pointsValue) }}</em>
             </div>
             <button
               type="button"
@@ -501,15 +443,11 @@ function finish() {
               <dd class="num">¥{{ yuan(cart.goodsTotal) }}</dd>
             </div>
             <div>
-              <dt>优惠券</dt>
-              <dd class="num off">−¥{{ yuan(cart.discount) }}</dd>
-            </div>
-            <div>
               <dt>积分抵扣</dt>
               <dd class="num off">−¥{{ yuan(pointsOff) }}</dd>
             </div>
             <div>
-              <dt>运费</dt>
+              <dt>运费（估算）</dt>
               <dd class="num">{{ freight ? `¥${yuan(freight)}` : '免运费' }}</dd>
             </div>
           </dl>
@@ -528,7 +466,7 @@ function finish() {
             <Icon name="warning-circle" :size="13" />
             <span>还没有可用的收货地址，请新增一个</span>
           </p>
-          <p class="s-fine">健康数据仅本机可读，演示环境不产生真实订单</p>
+          <p class="s-fine">最终运费与应付以服务端订单预览（preview）为准</p>
         </section>
       </aside>
     </div>
@@ -822,7 +760,6 @@ function finish() {
   }
 }
 
-.ad-form,
 .inv-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -830,11 +767,23 @@ function finish() {
   padding: 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  background: var(--surface-2);
+  background: var(--surface);
 }
 
-.inv-form {
-  background: var(--surface);
+.ad-empty {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 14px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius-card);
+}
+
+.err-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--trade);
 }
 
 .fld {
@@ -903,18 +852,6 @@ function finish() {
     border-radius: var(--radius-pill);
     background: var(--brand);
   }
-}
-
-.form-act {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.form-tip {
-  color: var(--ink-3);
-  font-size: 11.5px;
 }
 
 /* ---------- 商品清单 ---------- */
@@ -1090,95 +1027,6 @@ function finish() {
   font-size: 11.5px;
 }
 
-/* ---------- 优惠券 ---------- */
-.cp-list {
-  display: grid;
-  gap: 8px;
-}
-
-.cp {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.2s, background 0.2s;
-
-  .cv {
-    font-size: 19px;
-    flex: none;
-  }
-
-  .ctxt {
-    display: grid;
-    min-width: 0;
-
-    strong {
-      font-size: 13px;
-      font-weight: 600;
-    }
-
-    em {
-      font-style: normal;
-      color: var(--ink-3);
-      font-size: 11px;
-    }
-  }
-
-  &:hover:not(:disabled) {
-    border-color: var(--brand-line);
-  }
-
-  &.on {
-    border-color: var(--brand);
-    background: var(--brand-tint);
-  }
-
-  &:disabled {
-    cursor: not-allowed;
-    opacity: 0.62;
-  }
-}
-
-.cp-reason {
-  margin-left: auto;
-  flex: none;
-  color: var(--ink-3);
-  font-size: 11.5px;
-}
-
-.ctick {
-  flex: none;
-  margin-left: auto;
-  position: relative;
-  width: 16px;
-  height: 16px;
-  border: 1.5px solid var(--line-2);
-  border-radius: var(--radius-pill);
-
-  .on & {
-    border-color: var(--brand);
-    background: var(--brand);
-
-    &::after {
-      content: '';
-      position: absolute;
-      left: 4px;
-      top: 1px;
-      width: 4px;
-      height: 8px;
-      border-right: 2px solid var(--on-brand);
-      border-bottom: 2px solid var(--on-brand);
-      transform: rotate(45deg);
-    }
-  }
-}
-
 .row-switch {
   display: flex;
   align-items: center;
@@ -1352,7 +1200,6 @@ function finish() {
 
 @media (max-width: 760px) {
   .ad-list,
-  .ad-form,
   .inv-form {
     grid-template-columns: 1fr;
   }

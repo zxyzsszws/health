@@ -1,0 +1,138 @@
+/**
+ * 与服务端 `ApiResponse` 对齐的传输层类型（API接口文档.md §1.2 / §1.4 / §1.8）。
+ *
+ * 序列化口径：所有主键与外键是 string（Java Long → 字符串），金额是 string（保留小数位），
+ * 计数/阈值/成长值是 number，0/1 语义列是 boolean。
+ */
+
+export interface ApiResponse<T> {
+  code: number;
+  message: string;
+  data: T;
+  traceId: string;
+}
+
+export interface PageResult<T> {
+  total: number;
+  page: number;
+  pageSize: number;
+  records: T[];
+}
+
+/** `POST /auth/login`、`/auth/refresh` 的 `user` 与 `GET /auth/me` 同形（§2.6）。 */
+export interface AuthUser {
+  id: string;
+  nickname: string;
+  /** 脱敏展示位：138****6620 */
+  phone: string;
+  levelCode: string;
+  levelName: string;
+  points: number;
+  growthValue: number;
+  /** 本次为首登建号（登录响应才有值） */
+  newAccount: boolean | null;
+  /** 仅 /auth/me 返回 true */
+  loggedIn: boolean | null;
+}
+
+export interface LoginResult {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: string;
+  expiresIn: number;
+  user: AuthUser;
+}
+
+export interface CaptchaSend {
+  expiresIn: number;
+  intervalSeconds: number;
+}
+
+export interface AddressVO {
+  id: string;
+  receiver: string;
+  /** 明文，编辑回填专用（§1.10） */
+  phone: string;
+  regionId: string;
+  /** 空格分隔："浙江省 杭州市 西湖区" */
+  regionFullName: string;
+  detail: string;
+  postcode: string | null;
+  addressTag: string | null;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AddressSaveRequest {
+  receiver: string;
+  phone: string;
+  regionId: string;
+  detail: string;
+  postcode?: string;
+  addressTag?: string;
+  isDefault?: boolean;
+}
+
+export interface RegionVO {
+  id: string;
+  parentId: string | null;
+  name: string;
+  shortName: string | null;
+  fullName: string;
+  code: string;
+  /** 1 省 2 市 3 区县 4 街道 */
+  regionLevel: number;
+  sortOrder: number;
+}
+
+export interface LevelVO {
+  code: string;
+  name: string;
+  /** 该级成长值门槛，BRONZE 为 0 */
+  need: number;
+  /** 距升到本级还差多少，仅 nextLevel 有值 */
+  gap: number | null;
+}
+
+export interface MemberStats {
+  points: number;
+  growthValue: number;
+  currentLevel: LevelVO;
+  /** GOLD 时为 null */
+  nextLevel: LevelVO | null;
+  levels: LevelVO[];
+  /** v1.5 恒 0（8205 未开通） */
+  checkinDays: number;
+}
+
+export interface UserSession {
+  id: string;
+  deviceInfo: string | null;
+  ip: string | null;
+  expiresAt: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+/** `GET /sys-config/public`：金额类是 string（§1.4），阈值类是 number。 */
+export interface SysConfigPublic {
+  freeShippingThreshold: string;
+  baseFreightAmount: string;
+  deliveryMorningExtraFee: string;
+  lowStockThreshold: number;
+  cartMaxLines: number;
+  orderHoldMinutes: number;
+  pointsDeductMinPoints: number;
+  pointsDeductMaxAmount: string;
+  pointsPerYuan: number;
+  levelSilverGrowth: number;
+  levelGoldGrowth: number;
+  communityBannedClaimsEnabled: boolean;
+  communityMediaMax: number;
+  communityTagMax: number;
+  addressMaxCount: number;
+  homeConfig: unknown;
+  constitutionQuestionnaire: unknown;
+}

@@ -13,6 +13,9 @@
 --       4) image_file_id / sublingual_file_id 逻辑指向 file-service，不建物理外键
 -- =============================================================
 
+-- docker-entrypoint-initdb.d 每个 .sql 单独起一个 mysql 客户端会话，
+-- 00_database.sql 的 SET NAMES 不会带到本文件，必须各自声明，否则中文字面量按 latin1 双重编码
+SET NAMES utf8mb4;
 USE haiwu_ai;
 
 -- -------------------------------------------------------------

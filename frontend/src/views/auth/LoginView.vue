@@ -6,7 +6,14 @@ import Icon from '@/components/Icon.vue';
 import heroImg from '@/assets/images/banner-tcm-wellness.jpg';
 import { maskPhone } from '@/utils/format';
 import { useUserStore } from '@/stores/user';
+import { sendVerificationCode } from '@/api/auth';
+import { errorMessage, ApiError } from '@/api/http';
 
+/**
+ * v1.5 只开放「手机号 + 验证码」登录（R11）：未注册手机号首次验证即自动建号。
+ * 密码登录无对应接口，入口置灰（§1.3「本期未开通」口径，不弹 toast）。
+ * 验证码不经接口下发（§1.10），联调时从 haiwu-user 日志里的 `[DEV-CODE]` 读取。
+ */
 type Mode = 'code' | 'password';
 
 const route = useRoute();
@@ -19,8 +26,6 @@ const redirect = computed(() => (typeof route.query.redirect === 'string' ? rout
 const mode = ref<Mode>('code');
 const phone = ref('13800136620');
 const code = ref('');
-const pwd = ref('');
-const showPwd = ref(false);
 const agreed = ref(false);
 const sending = ref(false);
 const submitting = ref(false);
@@ -30,80 +35,100 @@ const formError = ref('');
 const hint = ref('');
 
 let ticker: number | null = null;
-let settle: number | null = null;
 
 const phoneOk = computed(() => /^1[3-9]\d{9}$/.test(phone.value));
 const codeOk = computed(() => /^\d{6}$/.test(code.value));
-const pwdOk = computed(() => pwd.value.length >= 6);
-const canSubmit = computed(() => phoneOk.value && (mode.value === 'code' ? codeOk.value : pwdOk.value));
+const canSubmit = computed(() => phoneOk.value && codeOk.value && !submitting.value);
 
 function fieldError(): string {
   if (!phoneOk.value) return '请填写 11 位手机号，以 1 开头';
-  if (mode.value === 'code' && !codeOk.value) return '验证码是 6 位数字';
-  if (mode.value === 'password' && !pwdOk.value) return '密码至少 6 位';
+  if (!codeOk.value) return '验证码是 6 位数字';
   return '';
 }
 
 const activeError = computed(() => (touched.value ? fieldError() : ''));
 
-watch([mode, phone, code, pwd], () => {
+watch([mode, phone, code], () => {
   formError.value = '';
   if (touched.value && !fieldError()) touched.value = false;
 });
 
 onBeforeUnmount(() => {
   if (ticker) window.clearInterval(ticker);
-  if (settle) window.clearTimeout(settle);
 });
 
-function sendCode() {
-  hint.value = '';
-  if (!phoneOk.value || seconds.value > 0) return;
-  sending.value = true;
-  settle = window.setTimeout(() => {
-    sending.value = false;
-    hint.value = `演示验证码 246810，已按 ${maskPhone(phone.value)} 下发`;
-    seconds.value = 60;
-    ticker = window.setInterval(() => {
-      seconds.value -= 1;
-      if (seconds.value <= 0 && ticker) {
-        window.clearInterval(ticker);
-        ticker = null;
-      }
-    }, 1000);
-  }, 500);
+function startCountdown(from: number) {
+  if (ticker) window.clearInterval(ticker);
+  seconds.value = Math.max(1, Math.ceil(from));
+  ticker = window.setInterval(() => {
+    seconds.value -= 1;
+    if (seconds.value <= 0 && ticker) {
+      window.clearInterval(ticker);
+      ticker = null;
+    }
+  }, 1000);
 }
 
-function submit() {
+async function sendCode() {
+  hint.value = '';
+  formError.value = '';
+  if (!phoneOk.value || seconds.value > 0 || sending.value) return;
+  sending.value = true;
+  try {
+    const result = await sendVerificationCode(phone.value);
+    hint.value = `验证码已下发至 ${maskPhone(phone.value)}，${result.expiresIn} 秒内有效；联调请查看 haiwu-user 日志的 [DEV-CODE]`;
+    startCountdown(result.intervalSeconds);
+  } catch (error) {
+    // 1004 会带 retryAfterSeconds（§2.6 频控），按剩余秒数禁用按钮，别让用户反复空点
+    const retry = error instanceof ApiError ? (error.data as { retryAfterSeconds?: number } | null)?.retryAfterSeconds : 0;
+    formError.value = errorMessage(error);
+    if (retry && retry > 0) {
+      startCountdown(retry);
+    }
+  } finally {
+    sending.value = false;
+  }
+}
+
+async function submit() {
   touched.value = true;
   formError.value = '';
-  const err = fieldError();
-  if (err) return;
+  if (fieldError()) return;
   if (!agreed.value) {
     formError.value = '请先阅读并勾选用户协议与隐私条款';
     return;
   }
   submitting.value = true;
-  settle = window.setTimeout(() => {
-    user.login(phone.value);
+  try {
+    await user.login(phone.value, code.value);
+    await router.replace(redirect.value);
+  } catch (error) {
+    formError.value = errorMessage(error);
+  } finally {
     submitting.value = false;
-    router.replace(redirect.value);
-  }, 600);
+  }
 }
 
-function useDemoAccount() {
+function fillExample() {
   phone.value = '13800136620';
-  code.value = '246810';
-  pwd.value = 'haiwu2026';
   agreed.value = true;
   touched.value = false;
   formError.value = '';
-  hint.value = '示例账号已填入，直接点登录即可';
+  hint.value = '示例手机号已填入：先点「获取验证码」，再从后端日志取 6 位码';
 }
 
 function switchMode(next: Mode) {
+  if (next === 'password') {
+    formError.value = '密码登录本期未开通，请使用短信验证码';
+    return;
+  }
   mode.value = next;
   touched.value = false;
+}
+
+async function signOut() {
+  await user.logout();
+  router.replace('/login');
 }
 </script>
 
@@ -132,7 +157,7 @@ function switchMode(next: Mode) {
             <span>自营仓满 199 包邮，批次检测报告随单</span>
           </li>
         </ul>
-        <p class="pitch-note">演示环境不接真实短信与支付，账号数据只留在本机。</p>
+        <p class="pitch-note">演示环境不发送真实短信，验证码打印在 haiwu-user 服务日志里（[DEV-CODE]）。</p>
       </div>
     </aside>
 
@@ -157,7 +182,7 @@ function switchMode(next: Mode) {
         </div>
         <div class="signed-act">
           <RouterLink class="btn ghost sm" to="/user">去个人中心</RouterLink>
-          <button class="btn ghost sm" type="button" @click="user.logout()">退出此账号</button>
+          <button class="btn ghost sm" type="button" @click="signOut">退出此账号</button>
         </div>
       </div>
 
@@ -192,9 +217,11 @@ function switchMode(next: Mode) {
             class="tab"
             :class="{ on: mode === 'password' }"
             :aria-selected="mode === 'password'"
+            aria-disabled="true"
+            title="密码登录本期未开通"
             @click="switchMode('password')"
           >
-            <Icon name="shield-check" :size="14" />密码登录
+            <Icon name="shield-check" :size="14" />密码登录<em class="tab-soon">未开通</em>
           </button>
         </div>
 
@@ -250,33 +277,7 @@ function switchMode(next: Mode) {
           <p class="field-msg" :class="{ err: touched && !codeOk }">
             <template v-if="touched && !codeOk">验证码是 6 位数字</template>
             <template v-else-if="hint">{{ hint }}</template>
-            <template v-else>演示环境不发送真实短信，倒计时可点示例码填入</template>
-          </p>
-        </div>
-
-        <div v-if="!isRegister && mode === 'password'" class="fld">
-          <label for="lg-pwd">密码</label>
-          <div class="pwd" :class="{ bad: touched && !pwdOk }">
-            <input
-              id="lg-pwd"
-              v-model="pwd"
-              :type="showPwd ? 'text' : 'password'"
-              autocomplete="current-password"
-              placeholder="至少 6 位"
-              @blur="touched = true"
-            />
-            <button
-              class="pwd-eye"
-              type="button"
-              :aria-label="showPwd ? '隐藏密码' : '显示密码'"
-              @click="showPwd = !showPwd"
-            >
-              <Icon name="eye" :size="15" />
-            </button>
-          </div>
-          <p class="field-msg" :class="{ err: touched && !pwdOk }">
-            <template v-if="touched && !pwdOk">密码至少 6 位</template>
-            <template v-else>忘记密码可在个人中心走人工核验</template>
+            <template v-else>验证码 5 分钟内有效；联调时在后端日志里查看 [DEV-CODE]</template>
           </p>
         </div>
 
@@ -285,13 +286,13 @@ function switchMode(next: Mode) {
           <span class="box" :class="{ on: agreed }" aria-hidden="true">
             <Icon v-if="agreed" name="check-circle" :size="15" weight="fill" />
           </span>
-          <span class="agree-text">我已阅读《用户协议》与《隐私条款》，同意在本机保存演示数据</span>
+          <span class="agree-text">我已阅读《用户协议》与《隐私条款》，同意账号信息按隐私条款保存</span>
         </label>
         <p v-if="formError" class="form-error" role="alert">
           <Icon name="warning-circle" :size="14" />{{ formError }}
         </p>
 
-        <button class="btn primary lg block" type="submit" :disabled="submitting">
+        <button class="btn primary lg block" type="submit" :disabled="!canSubmit">
           <span v-if="submitting" class="dots">正在验证</span>
           <template v-else>
             {{ isRegister ? '注册并进入' : '登录' }}
@@ -299,9 +300,9 @@ function switchMode(next: Mode) {
           </template>
         </button>
 
-        <button class="demo" type="button" @click="useDemoAccount">
+        <button class="demo" type="button" @click="fillExample">
           <Icon name="seal-check" :size="14" />
-          <span>填入示例账号</span>
+          <span>填入示例手机号</span>
         </button>
 
         <div class="alt">
@@ -571,6 +572,21 @@ function switchMode(next: Mode) {
     color: var(--brand);
     box-shadow: var(--shadow-sm);
   }
+
+  &[aria-disabled='true'] {
+    color: var(--ink-3);
+    cursor: not-allowed;
+  }
+}
+
+.tab-soon {
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--ink-3);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 500;
 }
 
 .fld {

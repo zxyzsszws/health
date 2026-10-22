@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
 import { allListings, findListing } from '@/api/shop';
-import { orders } from '@/api/user';
+import { orders } from '@/api/mock-user';
 import { useCartStore } from '@/stores/cart';
 import { useReveal } from '@/composables/useReveal';
 import type { OrderItem } from '@/types/user';

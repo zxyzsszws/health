@@ -1,17 +1,28 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
-import { addresses } from '@/api/user';
 import { useCartStore } from '@/stores/cart';
 import { useReveal } from '@/composables/useReveal';
 import { maskPhone } from '@/utils/format';
-import type { Address } from '@/types/user';
+import { errorMessage } from '@/api/http';
+import {
+  createAddress,
+  deleteAddress,
+  listAddresses,
+  listRegions,
+  regionChain,
+  setDefaultAddress,
+  updateAddress,
+} from '@/api/user-api';
+import type { AddressSaveRequest, AddressVO, RegionVO } from '@/types/api';
 
 useReveal();
 
 const cart = useCartStore();
 
-const list = ref<Address[]>(addresses.map((a) => ({ ...a })));
+const list = ref<AddressVO[]>([]);
+const loading = ref(false);
+const loadError = ref('');
 const tags = ['家', '公司', '父母'];
 
 type Mode = 'idle' | 'add' | 'edit';
@@ -19,40 +30,83 @@ const mode = ref<Mode>('idle');
 const editingId = ref('');
 const submitting = ref(false);
 const confirmDel = ref('');
+const busyId = ref('');
 
-const form = reactive({ name: '', phone: '', region: '', detail: '', tag: '家' });
-const touched = reactive({ name: false, phone: false, region: false, detail: false });
+const form = reactive({
+  receiver: '',
+  phone: '',
+  regionId: '',
+  detail: '',
+  postcode: '',
+  addressTag: '家',
+  isDefault: false,
+});
+const touched = reactive({ receiver: false, phone: false, region: false, detail: false });
 const attempted = ref(false);
 
+/** 级联选择器：cols[i] 是第 i 层的候选，picked[i] 是第 i 层选中项。 */
+const cols = ref<RegionVO[][]>([]);
+const picked = ref<RegionVO[]>([]);
+const regionLoading = ref(false);
+const regionError = ref('');
+
 const errors = computed(() => {
-  const e: Record<string, string> = { name: '', phone: '', region: '', detail: '' };
-  if (!form.name.trim()) e.name = '请填写收件人';
-  else if (form.name.length > 20) e.name = '收件人不超过 20 个字符';
+  const e: Record<string, string> = { receiver: '', phone: '', region: '', detail: '' };
+  if (!form.receiver.trim()) e.receiver = '请填写收件人';
+  else if (form.receiver.trim().length > 20) e.receiver = '收件人不超过 20 个字符';
   if (!form.phone.trim()) e.phone = '请填写手机号';
-  else if (!/^1\d{10}$/.test(form.phone.trim())) e.phone = '手机号需为 1 开头的 11 位数字';
-  if (!form.region.trim()) e.region = '请填写所在地区';
+  else if (!/^1[3-9]\d{9}$/.test(form.phone.trim())) e.phone = '手机号需为 1 开头的 11 位数字';
+  // §4.1.4：regionId 必须存在且 regionLevel ≥ 3，否则服务端 1306
+  if (!form.regionId) e.region = '请选择到区/县一级';
+  else if ((picked.value[picked.value.length - 1]?.regionLevel ?? 0) < 3) e.region = '请继续选择到区/县一级';
   if (!form.detail.trim()) e.detail = '请填写详细地址';
   else if (form.detail.trim().length < 5) e.detail = '详细地址至少 5 个字符';
+  else if (form.detail.trim().length > 255) e.detail = '详细地址不超过 255 个字符';
   return e;
 });
 
 const isValid = computed(() => Object.values(errors.value).every((m) => !m));
+const regionFullName = computed(() => picked.value.map((r) => r.name).join(' '));
 
 function show(key: keyof typeof touched) {
   return (touched[key] || attempted.value) && errors.value[key];
 }
 
+function toast(message: string) {
+  cart.toast = message;
+  window.setTimeout(() => {
+    if (cart.toast === message) cart.toast = '';
+  }, 2400);
+}
+
+async function load() {
+  loading.value = true;
+  loadError.value = '';
+  try {
+    list.value = await listAddresses();
+  } catch (error) {
+    loadError.value = errorMessage(error);
+  } finally {
+    loading.value = false;
+  }
+}
+
 function resetForm() {
-  form.name = '';
+  form.receiver = '';
   form.phone = '';
-  form.region = '';
+  form.regionId = '';
   form.detail = '';
-  form.tag = '家';
-  touched.name = touched.phone = touched.region = touched.detail = false;
+  form.postcode = '';
+  form.addressTag = '家';
+  form.isDefault = false;
+  picked.value = [];
+  cols.value = [];
+  regionError.value = '';
+  touched.receiver = touched.phone = touched.region = touched.detail = false;
   attempted.value = false;
 }
 
-function startAdd() {
+async function startAdd() {
   if (mode.value === 'add') {
     mode.value = 'idle';
     return;
@@ -60,59 +114,167 @@ function startAdd() {
   editingId.value = '';
   resetForm();
   mode.value = 'add';
+  await loadProvinces();
 }
 
-function startEdit(a: Address) {
+async function startEdit(a: AddressVO) {
   editingId.value = a.id;
-  form.name = a.name;
+  form.receiver = a.receiver;
   form.phone = a.phone;
-  form.region = a.region;
   form.detail = a.detail;
-  form.tag = a.tag;
-  touched.name = touched.phone = touched.region = touched.detail = false;
+  form.postcode = a.postcode ?? '';
+  form.addressTag = a.addressTag ?? '家';
+  form.isDefault = a.isDefault;
+  touched.receiver = touched.phone = touched.region = touched.detail = false;
   attempted.value = false;
   mode.value = 'edit';
+  await loadChain(a.regionId);
 }
 
 function closeForm() {
   mode.value = 'idle';
   editingId.value = '';
+  picked.value = [];
+  cols.value = [];
 }
 
-function submit() {
+// ---------------------------------------------------------------- 级联
+
+async function loadProvinces() {
+  regionLoading.value = true;
+  regionError.value = '';
+  try {
+    cols.value = [await listRegions()];
+    picked.value = [];
+    form.regionId = '';
+  } catch (error) {
+    regionError.value = errorMessage(error);
+  } finally {
+    regionLoading.value = false;
+  }
+}
+
+/** 编辑时按 `/chain` 回填每一层，避免用户从头点一遍。 */
+async function loadChain(regionId: string) {
+  regionLoading.value = true;
+  regionError.value = '';
+  try {
+    const chain = await regionChain(regionId);
+    const nextCols: RegionVO[][] = [await listRegions()];
+    for (let i = 1; i < chain.length; i += 1) {
+      nextCols.push(await listRegions(chain[i - 1].id));
+    }
+    cols.value = nextCols;
+    picked.value = chain;
+    form.regionId = regionId;
+  } catch (error) {
+    // 回填失败不阻塞编辑：退回省一级让用户重新选
+    regionError.value = errorMessage(error);
+    await loadProvinces();
+  } finally {
+    regionLoading.value = false;
+  }
+}
+
+async function pickLevel(level: number, region: RegionVO) {
+  picked.value = [...picked.value.slice(0, level), region];
+  cols.value = cols.value.slice(0, level + 1);
+  form.regionId = region.id;
+  touched.region = true;
+  regionError.value = '';
+  regionLoading.value = true;
+  try {
+    const children = await listRegions(region.id);
+    if (children.length) {
+      cols.value = [...cols.value, children];
+    } else {
+      // 叶子节点：当前选择即为 regionId，但必须 ≥ 3 级才算完整地址
+      form.regionId = region.id;
+    }
+  } catch (error) {
+    regionError.value = errorMessage(error);
+  } finally {
+    regionLoading.value = false;
+  }
+}
+
+function pickRegion(level: number, event: Event) {
+  const id = (event.target as HTMLSelectElement).value;
+  const region = cols.value[level]?.find((r) => r.id === id);
+  if (region) void pickLevel(level, region);
+}
+
+// ---------------------------------------------------------------- 提交
+
+function payload(): AddressSaveRequest {
+  return {
+    receiver: form.receiver.trim(),
+    phone: form.phone.trim(),
+    regionId: form.regionId,
+    detail: form.detail.trim(),
+    postcode: form.postcode.trim() || undefined,
+    addressTag: form.addressTag.trim() || undefined,
+    isDefault: form.isDefault,
+  };
+}
+
+async function submit() {
   attempted.value = true;
   if (!isValid.value) return;
   submitting.value = true;
-  window.setTimeout(() => {
+  try {
     if (mode.value === 'edit') {
-      const hit = list.value.find((a) => a.id === editingId.value);
-      if (hit) Object.assign(hit, { ...form });
+      const updated = await updateAddress(editingId.value, payload());
+      list.value = list.value.map((a) => (a.id === updated.id ? updated : a));
+      toast('地址已更新');
     } else {
-      list.value.push({ id: `ad-${Date.now()}`, isDefault: !list.value.length, ...form });
+      await createAddress(payload());
+      toast('地址已添加');
     }
-    submitting.value = false;
+    await load(); // 默认地址的互斥由服务端事务保证，重新拉一次最省心
     closeForm();
-    cart.toast = '地址已在本机演示中保存，不会真实提交';
-    window.setTimeout(() => (cart.toast = ''), 2200);
-  }, 500);
+  } catch (error) {
+    toast(errorMessage(error));
+  } finally {
+    submitting.value = false;
+  }
 }
 
-function setDefault(id: string) {
-  list.value.forEach((a) => (a.isDefault = a.id === id));
+async function makeDefault(id: string) {
+  busyId.value = id;
+  try {
+    await setDefaultAddress(id);
+    await load();
+    toast('已设为默认地址');
+  } catch (error) {
+    toast(errorMessage(error));
+  } finally {
+    busyId.value = '';
+  }
 }
 
-function askDel(id: string) {
-  if (confirmDel.value === id) {
-    list.value = list.value.filter((a) => a.id !== id);
-    if (!list.value.some((a) => a.isDefault) && list.value.length) list.value[0].isDefault = true;
-    confirmDel.value = '';
+async function askDel(id: string) {
+  if (confirmDel.value !== id) {
+    confirmDel.value = id;
+    window.setTimeout(() => {
+      if (confirmDel.value === id) confirmDel.value = '';
+    }, 3000);
     return;
   }
-  confirmDel.value = id;
-  window.setTimeout(() => {
-    if (confirmDel.value === id) confirmDel.value = '';
-  }, 3000);
+  confirmDel.value = '';
+  busyId.value = id;
+  try {
+    await deleteAddress(id);
+    await load();
+    toast('地址已删除');
+  } catch (error) {
+    toast(errorMessage(error));
+  } finally {
+    busyId.value = '';
+  }
 }
+
+onMounted(load);
 </script>
 
 <template>
@@ -127,6 +289,11 @@ function askDel(id: string) {
       </button>
     </div>
 
+    <p v-if="loadError" class="load-error" role="alert">
+      <Icon name="warning-circle" :size="14" />{{ loadError }}
+      <button class="lnk" type="button" @click="load">重试</button>
+    </p>
+
     <div class="adr-grid">
       <section v-if="mode !== 'idle'" class="card aform">
         <h2>{{ mode === 'edit' ? '编辑地址' : '新增地址' }}</h2>
@@ -135,15 +302,15 @@ function askDel(id: string) {
           <label for="ad-name">收件人</label>
           <input
             id="ad-name"
-            v-model="form.name"
+            v-model="form.receiver"
             type="text"
             maxlength="20"
-            :aria-invalid="!!show('name')"
-            :aria-describedby="show('name') ? 'ad-name-err' : undefined"
-            :class="{ bad: show('name') }"
-            @blur="touched.name = true"
+            :aria-invalid="!!show('receiver')"
+            :aria-describedby="show('receiver') ? 'ad-name-err' : undefined"
+            :class="{ bad: show('receiver') }"
+            @blur="touched.receiver = true"
           />
-          <p v-if="show('name')" id="ad-name-err" class="err">{{ errors.name }}</p>
+          <p v-if="show('receiver')" id="ad-name-err" class="err">{{ errors.receiver }}</p>
         </div>
 
         <div class="field">
@@ -163,18 +330,27 @@ function askDel(id: string) {
         </div>
 
         <div class="field">
-          <label for="ad-region">所在地区</label>
-          <input
-            id="ad-region"
-            v-model="form.region"
-            type="text"
-            placeholder="例如 浙江省 杭州市 西湖区"
-            :aria-invalid="!!show('region')"
-            :aria-describedby="show('region') ? 'ad-region-err' : undefined"
-            :class="{ bad: show('region') }"
-            @blur="touched.region = true"
-          />
-          <p v-if="show('region')" id="ad-region-err" class="err">{{ errors.region }}</p>
+          <span class="lbl">所在地区</span>
+          <div class="region-row">
+            <select
+              v-for="(col, level) in cols"
+              :key="level"
+              :value="picked[level]?.id ?? ''"
+              :aria-label="`第 ${level + 1} 级行政区`"
+              :disabled="regionLoading"
+              @change="pickRegion(level, $event)"
+            >
+              <option value="" disabled>
+                {{ ['省份', '城市', '区/县', '街道'][level] ?? `第 ${level + 1} 级` }}
+              </option>
+              <option v-for="r in col" :key="r.id" :value="r.id">{{ r.name }}</option>
+            </select>
+            <span v-if="regionLoading" class="region-loading">加载中…</span>
+          </div>
+          <p v-if="regionError" class="err">{{ regionError }}</p>
+          <p v-else-if="show('region')" class="err">{{ errors.region }}</p>
+          <p v-else-if="regionFullName" class="picked-region">{{ regionFullName }}</p>
+          <p v-else class="hint">请逐级选择到区/县一级，街道可选。</p>
         </div>
 
         <div class="field">
@@ -183,6 +359,7 @@ function askDel(id: string) {
             id="ad-detail"
             v-model="form.detail"
             type="text"
+            maxlength="255"
             placeholder="街道、门牌号、单元与房间"
             :aria-invalid="!!show('detail')"
             :aria-describedby="show('detail') ? 'ad-detail-err' : undefined"
@@ -193,23 +370,33 @@ function askDel(id: string) {
         </div>
 
         <div class="field">
+          <label for="ad-postcode">邮政编码（可选）</label>
+          <input id="ad-postcode" v-model="form.postcode" type="text" maxlength="12" inputmode="numeric" />
+        </div>
+
+        <div class="field">
           <span class="lbl">标签</span>
           <div class="tag-pick" role="group" aria-label="地址标签">
             <button
               v-for="t in tags"
               :key="t"
               type="button"
-              :class="{ on: form.tag === t }"
-              :aria-pressed="form.tag === t"
-              @click="form.tag = t"
+              :class="{ on: form.addressTag === t }"
+              :aria-pressed="form.addressTag === t"
+              @click="form.addressTag = t"
             >
               {{ t }}
             </button>
           </div>
         </div>
 
+        <label class="def-toggle">
+          <input v-model="form.isDefault" type="checkbox" />
+          <span>设为默认收货地址</span>
+        </label>
+
         <div class="form-foot">
-          <p class="note">演示环境不会真实保存</p>
+          <p class="note">地址会保存到账号，换设备登录同样可见</p>
           <div class="fbtns">
             <button class="btn ghost sm" type="button" @click="closeForm">取消</button>
             <button class="btn primary sm" type="button" :disabled="submitting" @click="submit">
@@ -222,22 +409,28 @@ function askDel(id: string) {
       <article v-for="a in list" :key="a.id" class="card acard">
         <header class="ac-head">
           <p class="ac-name">
-            {{ a.name }}
+            {{ a.receiver }}
             <span class="ac-phone num">{{ maskPhone(a.phone) }}</span>
           </p>
-          <span class="chip">{{ a.tag }}</span>
+          <span v-if="a.addressTag" class="chip">{{ a.addressTag }}</span>
           <span v-if="a.isDefault" class="tag-jade def-badge">默认</span>
         </header>
-        <p class="ac-addr">{{ a.region }} {{ a.detail }}</p>
+        <p class="ac-addr">{{ a.regionFullName }} {{ a.detail }}</p>
         <footer class="ac-foot hairline-top">
-          <button class="lnk" type="button" @click="startEdit(a)">编辑</button>
-          <button class="lnk" type="button" :disabled="a.isDefault" @click="setDefault(a.id)">
+          <button class="lnk" type="button" :disabled="busyId === a.id" @click="startEdit(a)">编辑</button>
+          <button
+            class="lnk"
+            type="button"
+            :disabled="a.isDefault || busyId === a.id"
+            @click="makeDefault(a.id)"
+          >
             {{ a.isDefault ? '当前默认' : '设为默认' }}
           </button>
           <button
             class="lnk del"
             :class="{ warn: confirmDel === a.id }"
             type="button"
+            :disabled="busyId === a.id"
             @click="askDel(a.id)"
           >
             {{ confirmDel === a.id ? '确认删除' : '删除' }}
@@ -246,7 +439,7 @@ function askDel(id: string) {
       </article>
     </div>
 
-    <div v-if="!list.length" class="empty adr-empty">
+    <div v-if="!loading && !list.length && !loadError" class="empty adr-empty">
       <Icon name="map-pin" :size="30" />
       <strong>还没有收货地址</strong>
       <span>添加一个地址，下单时可直接选择。</span>
@@ -277,6 +470,23 @@ function askDel(id: string) {
       color: var(--ink);
       font-weight: 700;
     }
+  }
+}
+
+.load-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--trade);
+  font-size: 12.5px;
+
+  .lnk {
+    border: 0;
+    background: none;
+    color: var(--brand);
+    font-size: 12.5px;
+    cursor: pointer;
+    text-decoration: underline;
   }
 }
 
@@ -383,13 +593,15 @@ function askDel(id: string) {
     font-weight: 600;
   }
 
-  input {
+  input,
+  select {
     width: 100%;
     height: 38px;
     padding: 0 12px;
     border: 1px solid var(--line-2);
     border-radius: var(--radius-pill);
     background: var(--surface);
+    color: var(--ink);
     font-size: 14px;
 
     &::placeholder {
@@ -411,6 +623,35 @@ function askDel(id: string) {
     color: var(--trade);
     font-size: 12px;
   }
+
+  .hint {
+    margin-top: 5px;
+    color: var(--ink-3);
+    font-size: 11.5px;
+  }
+
+  .picked-region {
+    margin-top: 5px;
+    color: var(--ink-2);
+    font-size: 12px;
+  }
+}
+
+.region-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+
+  select {
+    flex: 1 1 140px;
+    width: auto;
+  }
+}
+
+.region-loading {
+  align-self: center;
+  color: var(--ink-3);
+  font-size: 11.5px;
 }
 
 .tag-pick {
@@ -438,6 +679,16 @@ function askDel(id: string) {
       font-weight: 600;
     }
   }
+}
+
+.def-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: pointer;
 }
 
 .form-foot {

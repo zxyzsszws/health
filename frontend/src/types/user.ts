@@ -39,24 +39,3 @@ export interface Order {
   };
   timeline: { label: string; time: string; done: boolean }[];
 }
-
-export interface Address {
-  id: string;
-  name: string;
-  phone: string;
-  region: string;
-  detail: string;
-  tag: string;
-  isDefault: boolean;
-}
-
-export interface Coupon {
-  id: string;
-  title: string;
-  line: string;
-  threshold: number;
-  value: number;
-  scope: string;
-  expires: string;
-  state: 'unused' | 'used' | 'expired';
-}

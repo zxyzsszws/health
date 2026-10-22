@@ -8,6 +8,9 @@ spring:
     nacos:
       discovery:
         server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+      config:
+        import-check:
+          enabled: false
     gateway:
       routes:
             - id: haiwu-user
@@ -34,6 +37,19 @@ spring:
         # 网关超时必须大于下游所有服务，见后端技术方案 §六.4
         connect-timeout: 3000
         response-timeout: 10s
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+# §2.1 定稿：密钥来自 Nacos 共享配置，禁止硬编码上线值。
+# 这里给的是本地开发默认值，长度 48 字节（HS256 要求 ≥ 32），上线必须由 Nacos 覆盖。
+# 与各服务签发端（haiwu-user）必须一致，否则网关一律 401。
+haiwu:
+  auth:
+    jwt-secret: ${HAIWU_JWT_SECRET:haiwu-dev-only-jwt-secret-change-me-in-nacos-0123456789}
+    user-status-cache-ttl: 60s
 
 management:
   endpoints:

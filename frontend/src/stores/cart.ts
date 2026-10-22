@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia';
-import { ref, computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { CartLine, Product } from '@/types/shop';
-import { coupons } from '@/api/user';
-import { findListing, shopForProduct } from '@/api/shop';
+import { findListing, findShop } from '@/api/shop';
+import { useConfigStore } from '@/stores/config';
 
 const seedLines = (): CartLine[] =>
   (
@@ -16,14 +16,46 @@ const seedLines = (): CartLine[] =>
     return product ? [{ product, qty, specs, selected: true }] : [];
   });
 
+/**
+ * 品牌 → 店铺 id 的过渡映射。
+ *
+ * §8.2 要求删除 `shopForProduct` 的字符串匹配，改由商品卡片的 `shopId`（§4.2.1）表达
+ * 跨表关系。haiwu-shop 尚未实现，mock 商品没有该字段，因此这里保留一张显式映射表
+ * 代替 `brandShops.find(s => s.name === brand)`——接入真实接口后整块删除。
+ */
+const SHOP_ID_BY_BRAND = new Map<string, string>([
+  ['海屋严选', 'sh-haiwu'],
+  ['维衡', 'sh-weiheng'],
+  ['九艾堂', 'sh-jiuitang'],
+  ['知微', 'sh-zhiwei'],
+  ['宁元', 'sh-ningyuan'],
+  ['云知记', 'sh-yunzhiji'],
+  ['关药行', 'sh-guanyao'],
+  ['花间集', 'sh-huajianji'],
+  ['安神局', 'sh-anshenju'],
+]);
+
+function shopIdOf(product: Product): string {
+  return product.shopId ?? SHOP_ID_BY_BRAND.get(product.brand) ?? 'sh-haiwu';
+}
+
+/**
+ * 购物车。
+ *
+ * 与 API接口文档.md §8.2 的差异：
+ * - **优惠券整块已删除**（v1.5 无券能力，8203），不再有 `couponId`/`applicableCoupons`/`discount`。
+ * - `freeShipping` 的 199 硬编码删除，门槛改读 `sys-config/public` 的 `freeShippingThreshold`。
+ * - 运费与应付的唯一定义方是 `POST /shop/order-main/preview`；haiwu-shop 未实现前，
+ *   购物车仍需即时回显，故保留本地估算（门槛与基础运费均取自 SYS_CONFIG）。
+ *   接入后应替换为 preview 的 `freightAmount`/`payAmount`。
+ */
 export const useCartStore = defineStore('cart', () => {
+  const config = useConfigStore();
   const lines = ref<CartLine[]>(seedLines());
   const toast = ref('');
-  const couponId = ref<string | null>(null);
 
   const count = computed(() => lines.value.reduce((sum, l) => sum + l.qty, 0));
   const subtotal = computed(() => lines.value.reduce((sum, l) => sum + l.qty * l.product.price, 0));
-  const freeShipping = computed(() => subtotal.value >= 199);
 
   const selectedLines = computed(() => lines.value.filter((l) => l.selected));
   const selectedCount = computed(() => selectedLines.value.reduce((sum, l) => sum + l.qty, 0));
@@ -31,36 +63,34 @@ export const useCartStore = defineStore('cart', () => {
     () => Math.round(selectedLines.value.reduce((sum, l) => sum + l.qty * l.product.price, 0) * 100) / 100
   );
 
-  const applicableCoupons = computed(() =>
-    coupons.filter((c) => c.state === 'unused' && goodsTotal.value >= c.threshold)
+  /** 包邮门槛唯一来源：`SYS_CONFIG.free_shipping_threshold`。 */
+  const freeShippingThreshold = computed(() => config.freeShippingThreshold);
+  const freeShipping = computed(
+    () => goodsTotal.value > 0 && goodsTotal.value >= freeShippingThreshold.value
   );
 
-  const activeCoupon = computed(() => {
-    if (couponId.value) {
-      const hit = applicableCoupons.value.find((c) => c.id === couponId.value);
-      if (hit) return hit;
-    }
-    return applicableCoupons.value.reduce<(typeof coupons)[number] | null>(
-      (best, c) => (!best || c.value > best.value ? c : best),
-      null
-    );
-  });
-
-  const discount = computed(() => activeCoupon.value?.value ?? 0);
+  /** 本地估算运费，仅用于回显。 */
   const freight = computed(() => {
     if (!selectedLines.value.length) return 0;
-    return goodsTotal.value - discount.value >= 199 ? 0 : 8;
+    return goodsTotal.value >= freeShippingThreshold.value ? 0 : config.baseFreightAmount;
   });
-  const payTotal = computed(() => Math.max(0, Math.round((goodsTotal.value - discount.value + freight.value) * 100) / 100));
+  const payTotal = computed(() => Math.round((goodsTotal.value + freight.value) * 100) / 100);
 
+  /** 按 `shopId` 分组；接入 `GET /shop/cart-item` 后直接用响应里的 `shopId`。 */
   const groups = computed(() => {
     const map = new Map<string, { shopId: string; shopName: string; tag: string; lines: CartLine[] }>();
     lines.value.forEach((l) => {
-      const shop = shopForProduct(l.product);
-      if (!map.has(shop.id)) {
-        map.set(shop.id, { shopId: shop.id, shopName: shop.display, tag: shop.tag, lines: [] });
+      const shopId = shopIdOf(l.product);
+      if (!map.has(shopId)) {
+        const shop = findShop(shopId);
+        map.set(shopId, {
+          shopId,
+          shopName: shop?.display ?? '海屋严选',
+          tag: shop?.tag ?? '自营',
+          lines: [],
+        });
       }
-      map.get(shop.id)!.lines.push(l);
+      map.get(shopId)!.lines.push(l);
     });
     return [...map.values()];
   });
@@ -89,7 +119,7 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function toggleShop(shopId: string, on?: boolean) {
-    const shopLines = lines.value.filter((l) => shopForProduct(l.product).id === shopId);
+    const shopLines = groups.value.find((g) => g.shopId === shopId)?.lines ?? [];
     const next = on ?? !shopLines.every((l) => l.selected);
     shopLines.forEach((l) => (l.selected = next));
   }
@@ -113,22 +143,18 @@ export const useCartStore = defineStore('cart', () => {
 
   function clear() {
     lines.value = [];
-    couponId.value = null;
   }
 
   return {
     lines,
     toast,
-    couponId,
     count,
     subtotal,
+    freeShippingThreshold,
     freeShipping,
     selectedLines,
     selectedCount,
     goodsTotal,
-    applicableCoupons,
-    activeCoupon,
-    discount,
     freight,
     payTotal,
     groups,

@@ -2,7 +2,6 @@
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
-import { coupons } from '@/api/user';
 import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
 
@@ -12,9 +11,8 @@ const route = useRoute();
 const router = useRouter();
 const user = useUserStore();
 
-const firstChar = computed(() => user.nickname.charAt(0));
+const firstChar = computed(() => (user.nickname || user.account || '海').charAt(0));
 const childTitle = computed(() => (route.meta.title as string) || '账户总览');
-const unusedCoupons = coupons.filter((c) => c.state === 'unused').length;
 
 type NavItem = {
   label: string;
@@ -40,7 +38,7 @@ const groups: { title: string; items: NavItem[] }[] = [
       { label: '我的订单', icon: 'package', to: '/user/orders' },
       { label: '我的收藏', icon: 'star', to: '/user/favorites' },
       { label: '地址管理', icon: 'map-pin', to: '/user/addresses' },
-      { label: '优惠券', icon: 'ticket', to: '/user', badge: unusedCoupons, noActive: true },
+      { label: '优惠券', icon: 'ticket', to: '', note: '本期未开通' },
     ],
   },
   {
@@ -71,8 +69,8 @@ function isActive(item: NavItem): boolean {
   return p === item.to || p.startsWith(`${item.to}/`);
 }
 
-function logout() {
-  user.logout();
+async function logout() {
+  await user.logout();
   router.push('/shop');
 }
 </script>
@@ -99,7 +97,7 @@ function logout() {
       </div>
       <div class="head-right">
         <button class="btn ghost sm" type="button" @click="logout">退出登录</button>
-        <p class="muted">退出后购物车与订单演示数据仍保留在本机</p>
+        <p class="muted">退出后需重新验证手机号才能查看账号数据</p>
       </div>
     </header>
 

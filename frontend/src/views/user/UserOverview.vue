@@ -1,21 +1,23 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
-import { orders, coupons, memberStats, favProductIds } from '@/api/user';
+import { orders, favProductIds } from '@/api/mock-user';
+import { memberStats as fetchMemberStats } from '@/api/user-api';
 import { findListing } from '@/api/shop';
 import { latestAnalysis } from '@/api/ai';
 import { vitalCards } from '@/api/health';
 import { useUserStore } from '@/stores/user';
-import { useCartStore } from '@/stores/cart';
 import { useReveal } from '@/composables/useReveal';
+import { errorMessage } from '@/api/http';
+import type { MemberStats } from '@/types/api';
 import type { OrderStatus } from '@/types/user';
 
 useReveal();
 
 const user = useUserStore();
-const cart = useCartStore();
 
+// 订单统计仍走 mock：haiwu-shop 尚未实现（§8.1 的 status-count 为内部接口）
 const countOf = (s: OrderStatus) => orders.filter((o) => o.status === s).length;
 
 const todos = [
@@ -25,28 +27,41 @@ const todos = [
   { label: '退款售后', to: '/user/orders', count: 0, icon: 'first-aid' },
 ];
 
-const nextLevel = memberStats.levels[0];
-const gap = computed(() => Math.max(0, nextLevel.need - user.points));
-const pct = computed(() => Math.min(100, Math.round((user.points / nextLevel.need) * 100)));
+/* ---------- 会员等级（GET /user/user/member-stats） ---------- */
+const stats = ref<MemberStats | null>(null);
+const statsLoading = ref(false);
+const statsError = ref('');
 
-const signed = ref(false);
-const weekFilled = memberStats.checkinDays % 7 === 0 ? 7 : memberStats.checkinDays % 7;
-const weekDays = ['一', '二', '三', '四', '五', '六', '日'];
-
-function doCheckin() {
-  if (signed.value) return;
-  signed.value = true;
-  user.points += 5;
-  cart.toast = '签到成功，积分 +5';
-  window.setTimeout(() => (cart.toast = ''), 2200);
+async function loadStats() {
+  statsLoading.value = true;
+  statsError.value = '';
+  try {
+    stats.value = await fetchMemberStats();
+  } catch (error) {
+    statsError.value = errorMessage(error);
+  } finally {
+    statsLoading.value = false;
+  }
 }
+
+onMounted(loadStats);
+
+const currentLevelName = computed(() => stats.value?.currentLevel.name ?? user.level ?? '普通卡');
+const growth = computed(() => stats.value?.growthValue ?? user.growthValue);
+const nextLevel = computed(() => stats.value?.nextLevel ?? null);
+/** gap 由服务端算（nextLevel.gap）；GOLD 时 nextLevel 为 null，不画进度条 */
+const gap = computed(() => nextLevel.value?.gap ?? 0);
+const pct = computed(() => {
+  const target = nextLevel.value?.need ?? 0;
+  if (!target) return 100;
+  return Math.min(100, Math.max(0, Math.round((growth.value / target) * 100)));
+});
 
 function trendIcon(t: string) {
   return t === 'up' ? 'trend-up' : t === 'down' ? 'trend-down' : 'caret-down';
 }
 
 const shownVitals = vitalCards.slice(0, 3);
-const shownCoupons = coupons.filter((c) => c.state === 'unused').slice(0, 2);
 const favProducts = computed(() =>
   favProductIds.slice(0, 3).map((id) => findListing(id)).filter((p) => !!p)
 );
@@ -79,41 +94,45 @@ const favProducts = computed(() =>
         <h2 id="lv-h">会员进度</h2>
         <RouterLink class="more" to="/user">积分说明<Icon name="arrow-right" :size="14" /></RouterLink>
       </div>
+
+      <p v-if="statsError" class="stats-error" role="alert">
+        <Icon name="warning-circle" :size="13" />{{ statsError }}
+        <button class="lnk" type="button" @click="loadStats">重试</button>
+      </p>
+
       <div class="progress">
         <div class="progress-top">
-          <span>当前积分 <b class="num">{{ user.points }}</b></span>
-          <span class="gap">还差 {{ gap }} 积分升级银卡</span>
+          <span>
+            当前等级 <b>{{ currentLevelName }}</b> · 成长值 <b class="num">{{ growth }}</b>
+          </span>
+          <span v-if="nextLevel" class="gap">
+            还差 {{ gap }} 成长值升级{{ nextLevel.name }}
+          </span>
+          <span v-else class="gap">已是最高等级</span>
         </div>
-        <div class="bar" role="progressbar" :aria-valuenow="pct" aria-valuemin="0" aria-valuemax="100">
+        <div
+          v-if="nextLevel"
+          class="bar"
+          role="progressbar"
+          :aria-valuenow="pct"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
           <span class="fill" :style="{ width: pct + '%' }"></span>
         </div>
       </div>
-      <ul class="levels">
-        <li v-for="lv in memberStats.levels" :key="lv.name" class="hairline-top">
-          <span class="lv-name">{{ lv.name }}</span>
-          <span class="lv-need num">{{ lv.need }} 积分</span>
-          <span class="lv-perk">{{ lv.perk }}</span>
+
+      <ul v-if="stats" class="levels">
+        <li v-for="lv in stats.levels" :key="lv.code" class="hairline-top">
+          <span class="lv-name" :class="{ on: lv.code === stats.currentLevel.code }">{{ lv.name }}</span>
+          <span class="lv-need num">成长值 {{ lv.need }}</span>
+          <span class="lv-perk">{{ lv.code === stats.currentLevel.code ? '当前等级' : '' }}</span>
         </li>
       </ul>
+      <p v-else-if="statsLoading" class="stats-loading">会员信息加载中…</p>
     </section>
 
-    <section class="card ov-block reveal" aria-labelledby="ck-h">
-      <div class="sec-head">
-        <div>
-          <h2 id="ck-h">每日签到</h2>
-          <p>已连续签到 {{ memberStats.checkinDays }} 天。</p>
-        </div>
-        <button class="btn primary sm" type="button" :disabled="signed" @click="doCheckin">
-          <Icon name="calendar-check" :size="14" />{{ signed ? '今日已签到' : '签到' }}
-        </button>
-      </div>
-      <div class="week">
-        <div v-for="(d, i) in weekDays" :key="d" class="cell" :class="{ on: i < weekFilled }">
-          <span class="dot"></span>
-          <em>周{{ d }}</em>
-        </div>
-      </div>
-    </section>
+    <!-- 签到卡片已隐藏：v1.5 无签到表，8205（API接口文档.md §7） -->
 
     <section class="card ov-block reveal" aria-labelledby="tg-h">
       <div class="sec-head">
@@ -155,22 +174,7 @@ const favProducts = computed(() =>
       </div>
     </section>
 
-    <section class="card ov-block reveal" aria-labelledby="cp-h">
-      <div class="sec-head">
-        <h2 id="cp-h">优惠券</h2>
-        <span class="chip num">{{ coupons.filter((c) => c.state === 'unused').length }} 张可用</span>
-      </div>
-      <div class="coupons">
-        <div v-for="c in shownCoupons" :key="c.id" class="coupon">
-          <div class="cp-val"><span class="sym">¥</span><span class="num">{{ c.value }}</span></div>
-          <div class="cp-body">
-            <p class="cp-title">{{ c.title }}</p>
-            <p class="cp-line">满 {{ c.threshold }} 可用，{{ c.scope }}</p>
-            <p class="cp-exp">有效期至 {{ c.expires }}</p>
-          </div>
-        </div>
-      </div>
-    </section>
+    <!-- 优惠券整块移除：v1.5 无券能力，8203（API接口文档.md §8.2） -->
 
     <section class="ov-block reveal" aria-labelledby="fav-h">
       <div class="sec-head">
@@ -263,6 +267,30 @@ const favProducts = computed(() =>
   }
 }
 
+.stats-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: var(--trade);
+  font-size: 12px;
+
+  .lnk {
+    border: 0;
+    background: none;
+    color: var(--brand);
+    font-size: 12px;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+}
+
+.stats-loading {
+  margin-top: 12px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
 .progress-top {
   display: flex;
   align-items: baseline;
@@ -312,6 +340,10 @@ const favProducts = computed(() =>
 
   .lv-name {
     font-weight: 600;
+
+    &.on {
+      color: var(--brand);
+    }
   }
 
   .lv-need {
@@ -324,48 +356,6 @@ const favProducts = computed(() =>
     color: var(--ink-2);
     text-align: right;
     font-size: 12.5px;
-  }
-}
-
-.week {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 8px;
-
-  .cell {
-    display: grid;
-    justify-items: center;
-    gap: 6px;
-    padding: 12px 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-md);
-    background: var(--surface-2);
-
-    .dot {
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      background: var(--surface-3);
-    }
-
-    em {
-      font-style: normal;
-      font-size: 11.5px;
-      color: var(--ink-3);
-    }
-
-    &.on {
-      border-color: var(--brand-line);
-      background: var(--brand-tint);
-
-      .dot {
-        background: var(--brand);
-      }
-
-      em {
-        color: var(--brand);
-      }
-    }
   }
 }
 
@@ -477,55 +467,6 @@ const favProducts = computed(() =>
   }
 }
 
-.coupons {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-}
-
-.coupon {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px;
-  border: 1px solid var(--brand-line);
-  border-radius: var(--radius-md);
-  background: var(--brand-tint);
-
-  .cp-val {
-    display: flex;
-    align-items: baseline;
-    color: var(--brand);
-    font-weight: 700;
-
-    .sym {
-      font-size: 15px;
-    }
-
-    .num {
-      font-size: 30px;
-      letter-spacing: -0.02em;
-    }
-  }
-
-  .cp-title {
-    font-size: 14px;
-    font-weight: 600;
-  }
-
-  .cp-line {
-    margin-top: 2px;
-    color: var(--ink-2);
-    font-size: 12.5px;
-  }
-
-  .cp-exp {
-    margin-top: 2px;
-    color: var(--ink-3);
-    font-size: 11.5px;
-  }
-}
-
 .fav-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -538,7 +479,6 @@ const favProducts = computed(() =>
     grid-template-columns: repeat(2, 1fr);
   }
 
-  .coupons,
   .fav-grid {
     grid-template-columns: 1fr;
   }

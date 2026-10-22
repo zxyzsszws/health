@@ -60,6 +60,8 @@ services:
       - mysql-data:/var/lib/mysql
       # 首次启动按文件名顺序执行。注意：mysql/init 目前是单库（haiwu_health）形态，
       # 拆成 5 份建库脚本后这里的挂载点随之改为 ./mysql/schemas
+      # 每个 .sql 由 entrypoint 单独起一个 mysql 客户端会话，00_database.sql 里的 SET NAMES
+      # 不会带到后续文件；01~05 各自在文件头 SET NAMES utf8mb4，缺了会导致中文双重编码。
       - ./mysql/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       # 读容器内的 MYSQL_ROOT_PASSWORD，不在这里重复一遍密码，避免 .env 覆盖后误判不健康

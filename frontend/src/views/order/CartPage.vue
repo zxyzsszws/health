@@ -1,44 +1,40 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
 import { allListings } from '@/api/shop';
-import { coupons, favProductIds } from '@/api/user';
+import { favProductIds } from '@/api/mock-user';
 import { useCartStore } from '@/stores/cart';
+import { useConfigStore } from '@/stores/config';
 import { useReveal } from '@/composables/useReveal';
 import type { CartLine } from '@/types/shop';
 import { yuan } from '@/utils/format';
 
 const cart = useCartStore();
+const config = useConfigStore();
 const router = useRouter();
 useReveal();
 
-const FREE_TARGET = 199;
-const LOW_STOCK = 50;
-
 const pending = ref<'' | 'bulk' | 'clear'>('');
-const couponHint = ref('');
 
 const allSelected = computed(() => cart.lines.every((l) => l.selected));
-const chosenCouponId = computed(() => cart.couponId ?? cart.activeCoupon?.id ?? null);
 const cartIds = computed(() => cart.lines.map((l) => l.product.id));
 const recommends = computed(() =>
   allListings.filter((p) => !cartIds.value.includes(p.id)).slice(0, 4)
 );
 
-const nearestCoupon = computed(() => {
-  const usable = coupons.filter((c) => c.state === 'unused' && c.threshold > cart.goodsTotal);
-  return usable.sort((a, b) => a.threshold - b.threshold)[0] ?? null;
-});
-
-const gapToFree = computed(() => Math.max(0, FREE_TARGET - cart.goodsTotal));
-const freePercent = computed(() => Math.min(100, Math.round((cart.goodsTotal / FREE_TARGET) * 100)));
-const noCouponReason = computed(() =>
-  nearestCoupon.value
-    ? `，再选 ¥${yuan(nearestCoupon.value.threshold - cart.goodsTotal)} 可用「满 ${nearestCoupon.value.threshold} 减 ${nearestCoupon.value.value}」`
-    : '，示例券的门槛都还没达到'
+// 包邮门槛由 SYS_CONFIG 下发（§8.2：删除 199 硬编码）
+const freeTarget = computed(() => cart.freeShippingThreshold);
+const lowStock = computed(() => config.lowStockThreshold);
+const gapToFree = computed(() => Math.max(0, freeTarget.value - cart.goodsTotal));
+const freePercent = computed(() =>
+  freeTarget.value ? Math.min(100, Math.round((cart.goodsTotal / freeTarget.value) * 100)) : 0
 );
+
+onMounted(() => {
+  void config.ensureLoaded();
+});
 
 function groupTotal(lines: CartLine[]): number {
   const sum = lines
@@ -51,30 +47,15 @@ function groupSelected(lines: CartLine[]): boolean {
   return lines.every((l) => l.selected);
 }
 
-function pickCoupon(id: string) {
-  cart.couponId = id;
-  couponHint.value = '';
-}
-
-watch(
-  () => cart.applicableCoupons.map((c) => c.id).join('|'),
-  (ids) => {
-    if (!cart.couponId) return;
-    if (ids.split('|').includes(cart.couponId)) return;
-    cart.couponId = null;
-    couponHint.value = '满减门槛变化，已自动取消优惠券';
-  }
-);
-
 function confirmPending() {
   if (pending.value === 'bulk') cart.removeSelected();
   if (pending.value === 'clear') cart.clear();
   pending.value = '';
-  couponHint.value = '';
 }
 
 function moveToFavorite(line: CartLine) {
   cart.remove(line.product.id);
+  // 收藏由社区域提供（GET /community/user-favorite），后端未实现前仍用 mock 列表
   if (!favProductIds.includes(line.product.id)) favProductIds.unshift(line.product.id);
   cart.toast = `${line.product.name} 已移入我的收藏`;
   window.setTimeout(() => (cart.toast = ''), 2200);
@@ -204,7 +185,7 @@ function goCheckout() {
                         <Icon name="plus" :size="13" />
                       </button>
                     </div>
-                    <p v-if="l.product.stock <= LOW_STOCK" class="stock warn">仅剩 {{ l.product.stock }} 件</p>
+                    <p v-if="l.product.stock <= lowStock" class="stock warn">仅剩 {{ l.product.stock }} 件</p>
                     <p v-else class="stock">库存充足</p>
                     <p v-if="l.qty >= l.product.stock" class="stock cap">已达库存上限</p>
                   </div>
@@ -264,46 +245,19 @@ function goCheckout() {
         <aside class="cart-side">
           <section class="card coupon-card reveal" aria-label="优惠券">
             <h3 class="cb-title">优惠券</h3>
-            <p class="cb-note">按已选商品金额 {{ yuan(cart.goodsTotal) }} 元判断门槛</p>
-
-            <ul v-if="cart.applicableCoupons.length" class="coupon-list" role="radiogroup" aria-label="可用优惠券">
-              <li v-for="c in cart.applicableCoupons" :key="c.id">
-                <button
-                  type="button"
-                  class="coupon"
-                  :class="{ on: chosenCouponId === c.id }"
-                  role="radio"
-                  :aria-checked="chosenCouponId === c.id"
-                  @click="pickCoupon(c.id)"
-                >
-                  <span class="cv price num"><i class="sym">¥</i>{{ c.value }}</span>
-                  <span class="ctxt">
-                    <strong>{{ c.title }}</strong>
-                    <em>满 {{ c.threshold }} 可用 · {{ c.scope }}，{{ c.expires }} 到期</em>
-                  </span>
-                  <span class="ctick" aria-hidden="true"></span>
-                </button>
-              </li>
-            </ul>
-            <p v-else class="cb-none">
-              无可用优惠券<span>{{ noCouponReason }}</span>
-            </p>
-
-            <p v-if="couponHint" class="cb-hint" role="status">
-              <Icon name="warning-circle" :size="13" />
-              <span>{{ couponHint }}</span>
-            </p>
+            <!-- v1.5 无券能力（8203）：只给降级文案，不渲染选择器 -->
+            <p class="cb-none">暂无可用优惠券<span>优惠券功能本期未开通，不影响下单。</span></p>
           </section>
 
           <section class="card sum" aria-label="结算金额">
             <p class="s-count">已选 <b class="num">{{ cart.selectedCount }}</b> 件</p>
 
-            <div v-if="cart.goodsTotal < FREE_TARGET" class="free-bar">
+            <div v-if="cart.goodsTotal < freeTarget" class="free-bar">
               <div class="fb-track" role="presentation">
                 <i :style="{ width: `${freePercent}%` }"></i>
               </div>
               <p>
-                满 {{ FREE_TARGET }} 免运费，还差
+                满 {{ freeTarget }} 免运费，还差
                 <b class="price num">¥{{ yuan(gapToFree) }}</b>
               </p>
             </div>
@@ -318,11 +272,7 @@ function goCheckout() {
                 <dd class="num">¥{{ yuan(cart.goodsTotal) }}</dd>
               </div>
               <div>
-                <dt>优惠券</dt>
-                <dd class="num off">−¥{{ yuan(cart.discount) }}</dd>
-              </div>
-              <div>
-                <dt>运费</dt>
+                <dt>运费（估算）</dt>
                 <dd class="num">{{ cart.freight ? `¥${yuan(cart.freight)}` : '免运费' }}</dd>
               </div>
             </dl>
@@ -340,7 +290,7 @@ function goCheckout() {
               去结算
             </button>
             <p v-if="!cart.selectedCount" class="s-blocked">请先勾选要结算的商品</p>
-            <p class="s-fine">健康数据仅本机可读，演示环境不产生真实订单</p>
+            <p class="s-fine">最终运费与应付以下单预览（preview）为准</p>
           </section>
         </aside>
       </div>
@@ -754,107 +704,21 @@ function goCheckout() {
     font-size: 14px;
     font-weight: 700;
   }
-
-  .cb-note {
-    margin-top: 3px;
-    color: var(--ink-3);
-    font-size: 11.5px;
-  }
-}
-
-.coupon-list {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.coupon {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.2s, background 0.2s;
-
-  .cv {
-    font-size: 19px;
-    flex: none;
-  }
-
-  .ctxt {
-    display: grid;
-    min-width: 0;
-
-    strong {
-      font-size: 13px;
-      font-weight: 600;
-    }
-
-    em {
-      font-style: normal;
-      color: var(--ink-3);
-      font-size: 11px;
-      line-height: 1.5;
-    }
-  }
-
-  .ctick {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    border: 1.5px solid var(--line-2);
-    border-radius: var(--radius-pill);
-    position: relative;
-  }
-
-  &:hover {
-    border-color: var(--brand-line);
-  }
-
-  &.on {
-    border-color: var(--brand);
-    background: var(--brand-tint);
-
-    .ctick {
-      border-color: var(--brand);
-      background: var(--brand);
-
-      &::after {
-        content: '';
-        position: absolute;
-        left: 4px;
-        top: 1px;
-        width: 4px;
-        height: 8px;
-        border-right: 2px solid var(--on-brand);
-        border-bottom: 2px solid var(--on-brand);
-        transform: rotate(45deg);
-      }
-    }
-  }
 }
 
 .cb-none {
-  margin-top: 12px;
+  margin-top: 10px;
   padding: 10px 14px;
   border: 1px dashed var(--line-2);
   border-radius: var(--radius-card);
   color: var(--ink-3);
   font-size: 12px;
-}
 
-.cb-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-  color: var(--brand);
-  font-size: 11.5px;
+  span {
+    display: block;
+    margin-top: 2px;
+    font-size: 11.5px;
+  }
 }
 
 .sum {

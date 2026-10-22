@@ -15,6 +15,9 @@
 --       4) 本模块无初始化数据（体质字典 9 行在 v2 的 02_health.sql 里）
 -- =============================================================
 
+-- docker-entrypoint-initdb.d 每个 .sql 单独起一个 mysql 客户端会话，
+-- 00_database.sql 的 SET NAMES 不会带到本文件，必须各自声明，否则中文字面量按 latin1 双重编码
+SET NAMES utf8mb4;
 USE haiwu_health;
 
 -- -------------------------------------------------------------
@@ -167,7 +170,7 @@ CREATE TABLE CARE_PLAN (
   summary            varchar(500) NULL COMMENT '方案摘要',
   advice_json        json         NOT NULL COMMENT '建议条目整块，代 CARE_PLAN_ITEM，结构见 §1.9；v2 拆表后降级为仅审计留档',
   products_json      json         NULL COMMENT '方案关联商品整块，代 CARE_PLAN_PRODUCT，结构见 §1.9（含 productId/skuId/reason/sortOrder；v1.5 无套组故无 kitId）',
-  active_uk bigint GENERATED ALWAYS AS (IF(status = 'active', health_profile_id, NULL)) STORED COMMENT '生成列：active 方案唯一性载体',
+  active_uk bigint GENERATED ALWAYS AS (IF(status = 'active', health_profile_id, NULL)) VIRTUAL COMMENT '生成列：active 方案唯一性载体；须 VIRTUAL——基列 health_profile_id 带 ON DELETE CASCADE',
   created_at         datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at         datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),

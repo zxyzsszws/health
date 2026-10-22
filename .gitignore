@@ -12,6 +12,7 @@ vibe_images/
 # 编辑器
 .idea/
 .vscode/
+.claude/
 
 # 日志与系统文件
 *.log

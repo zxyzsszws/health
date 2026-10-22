@@ -34,4 +34,14 @@ public class ApiResponse<T> implements Serializable {
         r.message = message;
         return r;
     }
+
+    public static <T> ApiResponse<T> fail(int code, String message, T data) {
+        ApiResponse<T> r = fail(code, message);
+        r.data = data;
+        return r;
+    }
+
+    public static <T> ApiResponse<T> fail(ErrorCode errorCode, T data) {
+        return fail(errorCode.getCode(), errorCode.getMessage(), data);
+    }
 }

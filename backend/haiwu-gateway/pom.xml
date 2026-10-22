@@ -18,6 +18,32 @@
             <artifactId>spring-cloud-starter-gateway</artifactId>
         </dependency>
         <dependency>
+            <!-- 网关与各服务共用同一套错误码/统一响应包；Gateway 是 WebFlux 应用，
+                 这只带进 common 的 api/exception 类，不引入 webmvc -->
+            <groupId>com.asher</groupId>
+            <artifactId>haiwu-common</artifactId>
+        </dependency>
+        <dependency>
+            <!-- JWT 校验（技术方案 §五：jjwt 0.12.x） -->
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <!-- §2.4 USER.status 缓存走 Redis；Caffeine 本地缓存留给 P5 -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-loadbalancer</artifactId>
         </dependency>

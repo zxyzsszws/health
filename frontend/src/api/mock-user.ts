@@ -1,4 +1,4 @@
-import type { Address, Coupon, Order, OrderItem } from '@/types/user';
+import type { Order, OrderItem } from '@/types/user';
 import { findListing, findShop } from './shop';
 
 function item(id: string, specs: string, qty: number, priceDelta = 0): OrderItem {
@@ -182,28 +182,4 @@ export const statusLabel: Record<string, string> = {
   closed: '已关闭',
 };
 
-export const addresses: Address[] = [
-  { id: 'ad1', name: '沈茉', phone: '13800006620', region: '浙江省 杭州市 西湖区', detail: '文三路 168 号 5 幢 1203', tag: '家', isDefault: true },
-  { id: 'ad2', name: '沈文康', phone: '13700000841', region: '浙江省 杭州市 拱墅区', detail: '大关南三苑 3 幢 2 单元 501', tag: '父母', isDefault: false },
-  { id: 'ad3', name: '沈茉', phone: '13800006620', region: '浙江省 杭州市 滨江区', detail: '江南大道 4288 号 海威大厦 11 楼 前台', tag: '公司', isDefault: false },
-];
-
-export const coupons: Coupon[] = [
-  { id: 'cp1', title: '自营满减', line: '满 300 减 30，自营仓商品可用', threshold: 300, value: 30, scope: '海屋严选自营', expires: '2026-10-31', state: 'unused' },
-  { id: 'cp2', title: '新客首单', line: '满 100 减 20，限一次', threshold: 100, value: 20, scope: '全站', expires: '2026-10-20', state: 'unused' },
-  { id: 'cp3', title: '设备补贴', line: '满 800 减 78，智能监测类目', threshold: 800, value: 78, scope: '智能监测', expires: '2026-11-15', state: 'unused' },
-  { id: 'cp4', title: '秋日茶饮券', line: '满 150 减 15', threshold: 150, value: 15, scope: '养生茶饮', expires: '2026-10-12', state: 'unused' },
-  { id: 'cp5', title: '会员生日券', line: '满 500 减 50', threshold: 500, value: 50, scope: '全站', expires: '2026-08-31', state: 'expired' },
-];
-
 export const favProductIds = ['sku-chenpu', 'sku-reishi', 'sku-bp', 'sku-suanzaoren', 'sku-watch'];
-
-export const memberStats = {
-  greeting: '本周监测记录已同步 7 天',
-  checkinDays: 12,
-  nextLevelGap: 532,
-  levels: [
-    { name: '银卡', need: 3000, perk: '满 300 减 40 券每月 2 张' },
-    { name: '金卡', need: 6000, perk: '随访提醒 + 免费体检报告解读' },
-  ],
-};

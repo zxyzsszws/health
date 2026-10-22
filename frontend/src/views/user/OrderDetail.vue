@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import Icon from '@/components/Icon.vue';
-import { findOrder, statusLabel, orderItemsTotal } from '@/api/user';
+import { findOrder, statusLabel, orderItemsTotal } from '@/api/mock-user';
 import { findListing } from '@/api/shop';
 import { useCartStore } from '@/stores/cart';
 import { useReveal } from '@/composables/useReveal';

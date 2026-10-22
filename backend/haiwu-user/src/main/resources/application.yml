@@ -40,6 +40,22 @@ mybatis-plus:
       logic-delete-value: NOW()
       logic-not-delete-value: "null"
 
+# §2.1：jwt-secret 必须与网关一致（同一 Nacos 共享配置覆盖），否则签出的 access token 网关一律 401。
+# §5.1：内部接口 X-Internal-Token 校验，缺失或不匹配 → HTTP 403 + code 403。
+# 验证码与令牌有效期按 §2.1/§2.5 定稿值。
+haiwu:
+  auth:
+    jwt-secret: ${HAIWU_JWT_SECRET:haiwu-dev-only-jwt-secret-change-me-in-nacos-0123456789}
+    access-token-ttl: 30m
+    refresh-token-ttl: 30d
+  captcha:
+    # §2.5：expires 5 分钟、同 (target,scene) 60s 频控、同 IP 每小时 ≤10
+    ttl: 5m
+    target-interval: 60s
+    ip-hour-limit: 10
+  internal:
+    token: ${HAIWU_INTERNAL_TOKEN:haiwu-dev-internal-token}
+
 management:
   endpoints:
     web:

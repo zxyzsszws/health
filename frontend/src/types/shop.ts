@@ -4,6 +4,8 @@ export interface Product {
   subtitle: string;
   category: string;
   brand: string;
+  /** §4.2.1 商品卡片直接带店铺主键；mock 阶段可能缺省 */
+  shopId?: string;
   price: number;
   listPrice?: number;
   stock: number;

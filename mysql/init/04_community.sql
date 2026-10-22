@@ -18,6 +18,9 @@
 --       5) 表名不使用 MySQL 保留字（v1 的 COMMENT 已在 §0.2 改名 POST_COMMENT）
 -- =============================================================
 
+-- docker-entrypoint-initdb.d 每个 .sql 单独起一个 mysql 客户端会话，
+-- 00_database.sql 的 SET NAMES 不会带到本文件，必须各自声明，否则中文字面量按 latin1 双重编码
+SET NAMES utf8mb4;
 USE haiwu_community;
 
 -- -------------------------------------------------------------
@@ -163,7 +166,7 @@ CREATE TABLE POST_COMMENT (
   like_count   int          NOT NULL DEFAULT 0 COMMENT '有用数（前端 cCount / helped），由 USER_LIKE 事件增量维护',
   reply_count  int          NOT NULL DEFAULT 0 COMMENT '子评论数，用于「查看全部 N 条回复」',
   accepted     tinyint      NOT NULL DEFAULT 0 COMMENT '是否被采纳为最佳回答 0 否 1 是（问答帖）',
-  accepted_uk  bigint GENERATED ALWAYS AS (IF(accepted = 1, post_id, NULL)) STORED COMMENT '生成列：一个问答帖最多一个采纳答案的唯一性载体（做法同 §2.5 ADDRESS.default_uk）',
+  accepted_uk  bigint GENERATED ALWAYS AS (IF(accepted = 1, post_id, NULL)) VIRTUAL COMMENT '生成列：一个问答帖最多一个采纳答案的唯一性载体（做法同 §2.5 ADDRESS.default_uk）；须 VIRTUAL——基列 post_id 带 ON DELETE CASCADE',
   status       varchar(16)  NOT NULL DEFAULT 'published' COMMENT 'published/hidden/deleted',
   created_at   datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at   datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',

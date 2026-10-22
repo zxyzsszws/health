@@ -32,5 +32,11 @@
             <artifactId>spring-boot-autoconfigure</artifactId>
             <optional>true</optional>
         </dependency>
+        <dependency>
+            <!-- PageQuery 的校验注解；optional，由用到的服务自带 starter-validation -->
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+            <optional>true</optional>
+        </dependency>
     </dependencies>
 </project>

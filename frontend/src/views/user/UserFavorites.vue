@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
-import { favProductIds } from '@/api/user';
+import { favProductIds } from '@/api/mock-user';
 import { findListing } from '@/api/shop';
 import { useCartStore } from '@/stores/cart';
 import { useReveal } from '@/composables/useReveal';
