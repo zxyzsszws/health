@@ -43,6 +43,14 @@ public class HaiwuUserProperties {
         private Duration targetInterval = Duration.ofSeconds(60);
         /** 同 IP 每小时发送上限，定稿 10 */
         private int ipHourLimit = 10;
+        /**
+         * 同 target 每日发送上限，定稿 10。
+         *
+         * <p>v1.5 的 DB 方案没有这条限制（只有 60 秒间隔 + IP 每小时 10），是本次迁 Redis 时补上的：
+         * 单号日上限 10、IP 每小时 10 两条叠加后，同一号码一天最多仍能被发满 240 条（换 IP 即可），
+         * 对短信成本不友好。计数键 {@code verify:send:{target}:{yyyyMMdd}} 到期即清零。
+         */
+        private int targetDayLimit = 10;
     }
 
     @Getter

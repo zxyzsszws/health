@@ -1,23 +1,46 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
-import type { Product } from '@/types/shop';
+import { imageFor } from '@/api/shop-assets';
 import { useCartStore } from '@/stores/cart';
-import { compactCount, yuan } from '@/utils/format';
+import { compactCount, num, yuan } from '@/utils/format';
+import type { ProductCardVO } from '@/types/shop-api';
 
-const props = defineProps<{ product: Product; wide?: boolean; compact?: boolean }>();
+/**
+ * 商品卡片（API接口文档.md §4.2.1）。
+ *
+ * 三条口径：
+ * - 入参是后端原样的 `ProductCardVO`，**不再做任何字段换算**（价格是字符串、评分也是字符串）。
+ * - 图片按 `skuCode` 取本地素材（R12，后端不返回 URL）。
+ * - 「加入购物车」直接用卡片下发的 `skuId`，省一次详情请求。
+ */
+const props = defineProps<{ product: ProductCardVO; wide?: boolean; compact?: boolean }>();
 const cart = useCartStore();
 const liked = ref(false);
+const adding = ref(false);
 
-const saving = computed(() =>
-  props.product.listPrice ? props.product.listPrice - props.product.price : 0
-);
+const image = computed(() => imageFor(props.product.skuCode, props.product.imageAlt));
+const price = computed(() => num(props.product.price));
+const listPrice = computed(() => num(props.product.listPrice));
+const saving = computed(() => (listPrice.value > price.value ? listPrice.value - price.value : 0));
+const rating = computed(() => num(props.product.rating));
+
+async function addToCart() {
+  if (adding.value) return;
+  adding.value = true;
+  try {
+    const ok = await cart.add(props.product.skuId);
+    if (ok) cart.notify(`${props.product.name} 已加入购物车`);
+  } finally {
+    adding.value = false;
+  }
+}
 </script>
 
 <template>
   <article class="pcard" :class="{ wide, compact }">
     <RouterLink class="pmedia" :to="`/shop/product/${product.id}`" :aria-label="`查看 ${product.name} 详情`">
-      <img :src="product.image" :alt="product.imageAlt" loading="lazy" />
+      <img :src="image" :alt="product.imageAlt" loading="lazy" />
       <span v-if="saving && !compact" class="save-off">省 ¥{{ yuan(saving) }}</span>
     </RouterLink>
     <button
@@ -38,32 +61,32 @@ const saving = computed(() =>
       <p v-if="!compact" class="psub">{{ product.subtitle }}</p>
 
       <div v-if="!compact" class="ptags">
-        <span v-for="t in product.tags" :key="t" class="tag">{{ t }}</span>
+        <span v-for="t in product.tagNames" :key="t" class="tag">{{ t }}</span>
       </div>
 
       <div class="pfoot">
         <p class="pprice">
-          <span class="price num"><i class="sym">¥</i>{{ yuan(product.price) }}</span>
-          <span v-if="product.listPrice" class="price old num">¥{{ yuan(product.listPrice) }}</span>
+          <span class="price num"><i class="sym">¥</i>{{ yuan(price) }}</span>
+          <span v-if="saving" class="price old num">¥{{ yuan(listPrice) }}</span>
         </p>
         <p v-if="!compact" class="pmeta">
           <Icon name="star" :size="12" weight="fill" />
-          <span class="num">{{ product.rating.toFixed(1) }}</span>
+          <span class="num">{{ rating.toFixed(1) }}</span>
           <span class="dot"></span>
-          <span>已售 {{ compactCount(product.sold) }}</span>
+          <span>已售 {{ compactCount(product.soldCount) }}</span>
         </p>
       </div>
 
       <div v-if="!compact" class="pact">
-        <button class="btn primary sm add" type="button" @click="cart.add(product)">
+        <button class="btn primary sm add" type="button" :disabled="adding" @click="addToCart">
           <Icon name="cart-simple" :size="14" />
-          <span>加入购物车</span>
+          <span>{{ adding ? '加入中' : '加入购物车' }}</span>
         </button>
         <RouterLink to="/ai/tongue" class="ask">看体质匹配</RouterLink>
       </div>
-      <button v-else class="btn primary sm add" type="button" @click="cart.add(product)">
+      <button v-else class="btn primary sm add" type="button" :disabled="adding" @click="addToCart">
         <Icon name="cart-simple" :size="14" />
-        <span>加入购物车</span>
+        <span>{{ adding ? '加入中' : '加入购物车' }}</span>
       </button>
     </div>
   </article>

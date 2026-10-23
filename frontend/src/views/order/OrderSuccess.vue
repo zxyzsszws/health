@@ -1,135 +1,115 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+/**
+ * 下单结果（§4.5.2 create 之后、§4.6 支付之后）。
+ *
+ * 与 mock 时代的差异：**没有 `sessionStorage` 快照**，也没有「示例订单兜底」。页面只认
+ * `?id=<orderId>`，用 `GET /shop/order-main/{id}` 读真实订单；支付态由
+ * `GET /shop/payment/{orderId}` 给出（§4.6.2）。没有 id 或订单不属于当前用户时显示空态，
+ * 不再拿 mock 订单假装「下单成功」。
+ */
+import { computed, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
-import { allListings, findListing } from '@/api/shop';
-import { orders } from '@/api/mock-user';
+import { orderDetail, paymentStatus, recommend } from '@/api/shop-api';
+import { imageFor } from '@/api/shop-assets';
+import { errorMessage } from '@/api/http';
 import { useCartStore } from '@/stores/cart';
 import { useReveal } from '@/composables/useReveal';
-import type { OrderItem } from '@/types/user';
-import { yuan } from '@/utils/format';
+import { num, yuan } from '@/utils/format';
+import type { OrderDetailVO, PaymentStatusVO, ProductCardVO } from '@/types/shop-api';
 
+const route = useRoute();
 const cart = useCartStore();
 useReveal();
 
-interface Snapshot {
-  orderNo: string;
-  createdAt: string;
-  items: OrderItem[];
-  payTotal: number;
-  goodsTotal?: number;
-  discount?: number;
-  pointsOff?: number;
-  freight?: number;
-  address?: string;
-  deliverySlot?: string;
-  invoice?: string;
-  remark?: string;
-}
+const id = computed(() => String(route.query.id ?? ''));
 
-interface OrderView {
-  orderNo: string;
-  createdAt: string;
-  items: OrderItem[];
-  goodsTotal: number;
-  discount: number;
-  pointsOff: number;
-  freight: number;
-  payTotal: number;
-  address: string;
-  slot: string;
-  invoice: string;
-  remark: string;
-  payMethod: string;
-  eta: string;
-  example: boolean;
-  progressTo: string | { path: string; query: Record<string, string> };
-}
+const order = ref<OrderDetailVO | null>(null);
+const payment = ref<PaymentStatusVO | null>(null);
+const loading = ref(true);
+const error = ref('');
 
-function etaOf(createdAt: string, slot: string): string {
-  const d = new Date(createdAt.replace(' ', 'T'));
-  if (Number.isNaN(d.getTime())) return `以物流信息为准，时段 ${slot}`;
-  d.setDate(d.getDate() + 2);
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${slot}`;
-}
-
-function readSnapshot(): Snapshot | null {
-  let raw: string | null = null;
+async function load() {
+  if (!id.value) {
+    order.value = null;
+    loading.value = false;
+    error.value = '';
+    return;
+  }
+  loading.value = true;
+  error.value = '';
   try {
-    raw = sessionStorage.getItem('haiwu-last-order');
-  } catch {
-    return null;
-  }
-  if (!raw) return null;
-  try {
-    const value = JSON.parse(raw) as Snapshot;
-    if (!value || typeof value !== 'object' || !Array.isArray(value.items) || !value.items.length) return null;
-    if (typeof value.orderNo !== 'string' || typeof value.createdAt !== 'string') return null;
-    if (typeof value.payTotal !== 'number') return null;
-    return value;
-  } catch {
-    return null;
+    const [detail, pay] = await Promise.all([
+      orderDetail(id.value),
+      paymentStatus(id.value).catch(() => null),
+    ]);
+    order.value = detail;
+    payment.value = pay;
+  } catch (e) {
+    order.value = null;
+    error.value = errorMessage(e);
+  } finally {
+    loading.value = false;
   }
 }
 
-const snapshot = readSnapshot();
-const example = snapshot ? null : orders[2] ?? null;
+watch(id, () => void load(), { immediate: true });
 
-const view = computed<OrderView | null>(() => {
-  if (snapshot) {
-    const slotText = snapshot.deliverySlot || '以物流派送时段为准';
-    return {
-      orderNo: snapshot.orderNo,
-      createdAt: snapshot.createdAt,
-      items: snapshot.items,
-      goodsTotal: snapshot.goodsTotal ?? 0,
-      discount: snapshot.discount ?? 0,
-      pointsOff: snapshot.pointsOff ?? 0,
-      freight: snapshot.freight ?? 0,
-      payTotal: snapshot.payTotal,
-      address: snapshot.address || '收货信息待补充',
-      slot: slotText,
-      invoice: snapshot.invoice || '不需要发票',
-      remark: snapshot.remark || '',
-      payMethod: '在线支付，演示环境不产生真实扣款',
-      eta: etaOf(snapshot.createdAt, slotText),
-      example: false,
-      progressTo: { path: '/user/orders', query: { status: 'pending_ship' } },
-    };
-  }
-  if (example) {
-    const slotText = '以物流派送时段为准';
-    return {
-      orderNo: example.id,
-      createdAt: example.createdAt,
-      items: example.items,
-      goodsTotal: example.goodsTotal,
-      discount: example.discount,
-      pointsOff: 0,
-      freight: example.freight,
-      payTotal: example.payTotal,
-      address: example.addressSummary,
-      slot: slotText,
-      invoice: example.invoice ?? '不需要发票',
-      remark: example.remark ?? '',
-      payMethod: example.payMethod,
-      eta: example.express ? `预计 ${example.express.eta}` : etaOf(example.createdAt, slotText),
-      example: true,
-      progressTo: `/user/orders/${example.id}`,
-    };
-  }
-  return null;
+/* ---------- 金额：全部来自 ORDER_MAIN 的快照（服务端算好的） ---------- */
+const paid = computed(
+  () => payment.value?.status === 'success' || order.value?.status !== 'pending_pay'
+);
+
+/**
+ * 「预计送达」只认物流给出的 ETA；配送时段单独一行（`配送时段`），
+ * 不要再把 `deliverySlot` 拼进来——那会让两行显示同一句话。
+ */
+const eta = computed(() => {
+  const o = order.value;
+  if (!o) return '以物流信息为准';
+  if (o.express?.eta) return o.express.eta;
+  return '出库后按物流更新';
+});
+
+const addressText = computed(() => {
+  const r = order.value?.receiver;
+  if (!r) return '收货信息待补充';
+  const phone = r.phone.length > 7 ? `${r.phone.slice(0, 3)}****${r.phone.slice(-4)}` : r.phone;
+  return `${r.name} ${phone} · ${r.regionText} ${r.detail}`;
+});
+
+/**
+ * 支付方式只从订单详情的 `payment` 块取（`PaymentStatusVO` 没有 `payType` 字段，
+ * 它是轮询状态用的轻量结构）。支付单还没建出来时给中性文案。
+ */
+const payMethod = computed(() => {
+  const p = order.value?.payment ?? null;
+  if (!p) return '在线支付';
+  const label: Record<string, string> = {
+    wechat: '微信支付',
+    alipay: '支付宝',
+    huabei: '花呗',
+    balance: '余额支付',
+  };
+  const terms = p.installmentTerms > 0 ? ` · ${p.installmentTerms} 期` : '';
+  return `${label[p.payType] ?? p.payType}${terms}`;
+});
+
+const invoiceText = computed(() => {
+  const inv = order.value?.invoice;
+  if (!inv) return '不需要发票';
+  return `${inv.titleType === 'company' ? '企业' : '个人'} · ${inv.title}`;
 });
 
 const copied = ref('');
 
 function showToast(message: string) {
-  cart.toast = message;
-  window.setTimeout(() => (cart.toast = ''), 2200);
+  cart.notify(message);
 }
 
 async function copyOrderNo() {
-  const text = view.value?.orderNo ?? '';
+  const text = order.value?.orderNo ?? '';
   if (!text) return;
   try {
     if (!navigator.clipboard) throw new Error('clipboard 不可用');
@@ -141,15 +121,21 @@ async function copyOrderNo() {
   }
 }
 
-const boughtIds = computed(() => (view.value?.items ?? []).map((i) => i.id));
+/* ---------- 搭配推荐：服务端推荐位，剔掉本单商品 ---------- */
+const recos = ref<ProductCardVO[]>([]);
 
-const recos = computed(() => {
-  const cats = new Set(
-    boughtIds.value.map((id) => findListing(id)?.category).filter((c): c is string => Boolean(c))
-  );
-  const same = allListings.filter((p) => !boughtIds.value.includes(p.id) && cats.has(p.category));
-  const others = allListings.filter((p) => !boughtIds.value.includes(p.id) && !cats.has(p.category));
-  return [...same, ...others].slice(0, 4);
+async function loadRecos() {
+  try {
+    const list = await recommend(12);
+    const bought = new Set((order.value?.items ?? []).map((i) => i.productId));
+    recos.value = list.filter((p) => !bought.has(p.id)).slice(0, 4);
+  } catch {
+    recos.value = [];
+  }
+}
+
+watch(order, () => {
+  if (order.value) void loadRecos();
 });
 
 const nextRows = [
@@ -194,27 +180,34 @@ const nextRows = [
           </RouterLink>
           <Icon name="caret-right" :size="12" class="s-arrow" />
         </li>
-        <li class="step is-done">
+        <li class="step" :class="paid ? 'is-done' : 'is-now'">
           <span class="dot"><em class="n">3</em><i class="tick"></i></span>
           <span class="s-label">支付</span>
           <Icon name="caret-right" :size="12" class="s-arrow" />
         </li>
-        <li class="step is-now" aria-current="step">
+        <li class="step" :class="paid ? 'is-now' : 'is-next'" :aria-current="paid ? 'step' : undefined">
           <span class="dot"><em class="n">4</em><i class="tick"></i></span>
           <span class="s-label">支付完成</span>
         </li>
       </ol>
-      <p class="steps-mini">支付完成（4/4）</p>
+      <p class="steps-mini">{{ paid ? '支付完成（4/4）' : '待支付（3/4）' }}</p>
     </section>
 
-    <div v-if="!view" class="card empty-card reveal">
+    <div v-if="loading" class="card empty-card reveal" aria-busy="true">
+      <div class="empty">
+        <Icon name="arrows-clockwise" :size="28" />
+        <span>正在读取订单…</span>
+      </div>
+    </div>
+
+    <div v-else-if="!order" class="card empty-card reveal">
       <div class="empty">
         <Icon name="warning-circle" :size="30" />
-        <strong>没有可展示的订单</strong>
-        <span>本单快照已失效，示例订单也暂时读不到，先去购物车结算一笔。</span>
+        <strong>{{ error || '没有可展示的订单' }}</strong>
+        <span>下单结果页需要订单 id（`?id=`）。没有 id 时不会伪造订单，请从结算页重新下单。</span>
         <div class="empty-act">
           <RouterLink to="/cart" class="btn primary sm">回购物车</RouterLink>
-          <RouterLink to="/shop" class="btn ghost sm">去逛商城</RouterLink>
+          <RouterLink to="/user/orders" class="btn ghost sm">我的订单</RouterLink>
         </div>
       </div>
     </div>
@@ -224,14 +217,18 @@ const nextRows = [
         <div class="p-top">
           <span class="p-badge"><Icon name="check-circle" :size="30" /></span>
           <div class="p-title">
-            <h1>下单成功</h1>
+            <h1>{{ paid ? '下单成功，支付已完成' : '下单成功，待支付' }}</h1>
             <p>
-              {{ view.example ? '当前显示的是示例订单数据' : '订单已进入备货队列，出库后会推送消息' }}
+              {{
+                paid
+                  ? '订单已进入备货队列，出库后会推送消息'
+                  : `订单已创建，请在 ${order.payDeadlineAt ?? '超时前'} 前完成支付，逾期自动关闭`
+              }}
             </p>
           </div>
           <p class="p-pay">
             实付金额
-            <b class="price num"><i class="sym">¥</i>{{ yuan(view.payTotal) }}</b>
+            <b class="price num"><i class="sym">¥</i>{{ yuan(order.payAmount) }}</b>
           </p>
         </div>
 
@@ -239,80 +236,83 @@ const nextRows = [
           <div class="row-no">
             <dt>订单号</dt>
             <dd>
-              <span class="num code">{{ view.orderNo }}</span>
+              <span class="num code">{{ order.orderNo }}</span>
               <button class="btn ghost sm" type="button" @click="copyOrderNo">复制</button>
               <span v-if="copied" class="copied" role="status">{{ copied }}</span>
             </dd>
           </div>
           <div>
             <dt>下单时间</dt>
-            <dd class="num">{{ view.createdAt }}</dd>
+            <dd class="num">{{ order.createdAt }}</dd>
           </div>
           <div>
             <dt>预计送达</dt>
-            <dd>{{ view.eta }}</dd>
+            <dd>{{ eta }}</dd>
           </div>
           <div>
             <dt>收货信息</dt>
-            <dd>{{ view.address }}</dd>
+            <dd>{{ addressText }}</dd>
           </div>
           <div>
             <dt>支付方式</dt>
-            <dd>{{ view.payMethod }}</dd>
+            <dd>{{ payMethod }}</dd>
           </div>
           <div>
             <dt>配送时段</dt>
-            <dd>{{ view.slot }}</dd>
+            <dd>{{ order.deliverySlot || '以物流派送时段为准' }}</dd>
           </div>
           <div>
             <dt>发票</dt>
-            <dd>{{ view.invoice }}</dd>
+            <dd>{{ invoiceText }}</dd>
           </div>
           <div>
             <dt>备注</dt>
-            <dd>{{ view.remark || '无' }}</dd>
+            <dd>{{ order.remark || '无' }}</dd>
           </div>
         </dl>
 
         <ul class="p-amount">
           <li>
             <span>商品总额</span>
-            <b class="num">¥{{ yuan(view.goodsTotal) }}</b>
+            <b class="num">¥{{ yuan(order.goodsAmount) }}</b>
           </li>
-          <li>
-            <span>优惠券</span>
-            <b class="num off">−¥{{ yuan(view.discount) }}</b>
+          <li v-if="num(order.discountAmount) > 0">
+            <span>优惠</span>
+            <b class="num off">−¥{{ yuan(order.discountAmount) }}</b>
           </li>
-          <li>
+          <li v-if="num(order.pointDeductAmount) > 0">
             <span>积分抵扣</span>
-            <b class="num off">−¥{{ yuan(view.pointsOff) }}</b>
+            <b class="num off">−¥{{ yuan(order.pointDeductAmount) }}</b>
           </li>
           <li>
             <span>运费</span>
-            <b class="num">{{ view.freight ? `¥${yuan(view.freight)}` : '免运费' }}</b>
+            <b class="num">{{ num(order.freightAmount) > 0 ? `¥${yuan(order.freightAmount)}` : '免运费' }}</b>
           </li>
         </ul>
-        <p class="p-fine">健康数据仅本机可读，演示环境不产生真实订单</p>
+        <p class="p-fine">
+          以上金额取自订单落库快照（`ORDER_MAIN`），与支付流水一致
+          <template v-if="payment?.payNo"> · 支付流水 {{ payment.payNo }}</template>
+        </p>
       </section>
 
       <section class="card block reveal">
         <header class="b-head">
           <h2><Icon name="package" :size="16" /> 已购清单</h2>
-          <p class="b-count">共 <b class="num">{{ view.items.reduce((s, i) => s + i.qty, 0) }}</b> 件</p>
+          <p class="b-count">共 <b class="num">{{ order.totalQuantity }}</b> 件</p>
         </header>
         <ul class="items">
-          <li v-for="i in view.items" :key="i.id" class="item">
-            <RouterLink :to="`/shop/product/${i.id}`" class="i-img">
-              <img :src="i.image" :alt="i.imageAlt" loading="lazy" />
+          <li v-for="i in order.items" :key="i.skuId" class="item">
+            <RouterLink :to="`/shop/product/${i.productId}`" class="i-img">
+              <img :src="imageFor(i.skuCode, i.imageAlt)" :alt="i.imageAlt || i.name" loading="lazy" />
             </RouterLink>
             <div class="i-info">
               <h3>
-                <RouterLink :to="`/shop/product/${i.id}`">{{ i.name }}</RouterLink>
+                <RouterLink :to="`/shop/product/${i.productId}`">{{ i.name }}</RouterLink>
               </h3>
-              <p class="i-specs">{{ i.specs }}</p>
+              <p class="i-specs">{{ i.specText }}</p>
             </div>
-            <p class="i-qty num">× {{ i.qty }}</p>
-            <p class="price num"><i class="sym">¥</i>{{ yuan(i.price) }}</p>
+            <p class="i-qty num">× {{ i.quantity }}</p>
+            <p class="price num"><i class="sym">¥</i>{{ yuan(i.unitPrice) }}</p>
           </li>
         </ul>
       </section>
@@ -330,7 +330,7 @@ const nextRows = [
             </span>
             <Icon name="arrow-right" :size="14" class="n-arrow" />
           </RouterLink>
-          <RouterLink :to="view.progressTo" class="n-row">
+          <RouterLink :to="`/user/orders/${order.id}`" class="n-row">
             <span class="n-icon"><Icon name="truck" :size="17" /></span>
             <span class="n-text">
               <strong>查看订单进度</strong>
@@ -345,7 +345,7 @@ const nextRows = [
         <header class="sec-head">
           <div>
             <h2>搭配着买</h2>
-            <p>按本单类目推荐，可与下次结算一起凑单</p>
+            <p>来自服务端推荐位，可与下次结算一起凑单</p>
           </div>
           <RouterLink to="/shop/list" class="more">
             全部商品 <Icon name="arrow-right" :size="13" />
@@ -354,7 +354,7 @@ const nextRows = [
         <div v-if="recos.length" class="grid">
           <ProductCard v-for="p in recos" :key="p.id" :product="p" />
         </div>
-        <p v-else class="no-reco">示例商品都已在本单里，暂时没有可推荐的新品。</p>
+        <p v-else class="no-reco">推荐位暂无可展示的商品。</p>
       </section>
     </div>
   </div>
@@ -474,6 +474,20 @@ const nextRows = [
   .s-label {
     color: var(--brand);
     font-weight: 700;
+  }
+}
+
+/* 尚未到达的步骤：保留序号、整体降到最弱，避免和 `.is-now` 抢视觉焦点 */
+.is-next {
+  .dot {
+    background: var(--surface-2);
+    border-color: var(--line);
+    color: var(--ink-3);
+  }
+
+  .s-label {
+    color: var(--ink-3);
+    font-weight: 400;
   }
 }
 

@@ -31,7 +31,7 @@ public final class ClientIpSupport {
         return truncate(request.getRemoteAddr());
     }
 
-    /** VERIFICATION_CODE.send_ip 是 varchar(64)；IPv4/IPv6 正常都在范围内，截断只防伪造的超长头。 */
+    /** 与 Redis 键 {@code verify:ip:{ip}} 及原 {@code send_ip varchar(64)} 同宽；截断只防伪造的超长头。 */
     private static String truncate(String value) {
         if (value == null) {
             return null;

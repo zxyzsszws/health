@@ -1,26 +1,63 @@
 <script setup lang="ts">
+/**
+ * 商品详情（§4.2.3 `GET /shop/product/{id}`）。
+ *
+ * 三条硬规则：
+ * 1. **价格与库存的唯一权威是 `skus[]`**，`skuGroups[].values[].priceDelta` 只供渲染。
+ *    选中的规格组合按 `specPath` 拼成 `join('|')` 反查 SKU（后端保证 `specPath` 按组名升序）。
+ * 2. 加购必须带**真实 `skuId`**，不能再像 mock 那样传商品对象。
+ * 3. §8.2：`sections` → `detailBlocks[].paras`；评价正文在 v1.5 不提供（`8208`），
+ *    只保留 `reviewTags` 印象词与好评率，评价列表页给「本期未开通」空态。
+ *
+ * 图片走 R12 本地映射（`imageFor`），`gallery[].fileId` 恒 `"0"`。
+ */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ComponentPublicInstance } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
-import { allListings, productDetail, reviewsFor } from '@/api/shop';
-import type { ProductDetailInfo } from '@/types/shop';
+import { listProducts, productDetail } from '@/api/shop-api';
+import { allCategories } from '@/api/catalog';
+import { imageByAlt, imageFor } from '@/api/shop-assets';
+import { errorMessage } from '@/api/http';
 import { useReveal } from '@/composables/useReveal';
 import { useCartStore } from '@/stores/cart';
+import { useConfigStore } from '@/stores/config';
 import { useUserStore } from '@/stores/user';
-import { compactCount, yuan } from '@/utils/format';
+import { compactCount, num, yuan } from '@/utils/format';
+import type { ProductCardVO, ProductDetailVO, ProductSkuVO } from '@/types/shop-api';
 
 const route = useRoute();
 const router = useRouter();
 const cart = useCartStore();
+const config = useConfigStore();
 const user = useUserStore();
 
 const id = computed(() => String(route.params.id ?? ''));
-const detail = computed<ProductDetailInfo | undefined>(() => productDetail(id.value));
-
-/* ---------- 首屏：数据是同步的，仅为演示补一次骨架 ---------- */
+const detail = ref<ProductDetailVO | null>(null);
+const loading = ref(true);
+const error = ref('');
 const ready = ref(false);
+
+/* ---------- 加载 ---------- */
+async function load() {
+  loading.value = true;
+  error.value = '';
+  ready.value = false;
+  detail.value = null;
+  try {
+    detail.value = await productDetail(id.value);
+    initChoice();
+    void loadSimilar();
+  } catch (e) {
+    error.value = errorMessage(e);
+  } finally {
+    loading.value = false;
+    boot();
+  }
+}
+
+/* ---------- 首屏骨架：只为保留原有淡入节奏，不再假装异步 ---------- */
 let bootTimer = 0;
 
 function reduced() {
@@ -55,27 +92,38 @@ async function mountReveals() {
 
 function boot() {
   window.clearTimeout(bootTimer);
-  if (reduced()) {
-    ready.value = true;
+  if (reduced() || !detail.value) {
+    ready.value = Boolean(detail.value);
     void mountReveals();
     return;
   }
-  ready.value = false;
   bootTimer = window.setTimeout(() => {
     ready.value = true;
     void mountReveals();
-  }, 260);
+  }, 180);
 }
 
 useReveal();
-onMounted(boot);
+onMounted(load);
 onBeforeUnmount(() => {
   window.clearTimeout(bootTimer);
   lateObserver?.disconnect();
 });
 
-/* ---------- 图集 ---------- */
-const shots = computed(() => detail.value?.gallery ?? []);
+/* ---------- 图集：fileId 恒 "0"，按 imageAlt 映射本地素材 ---------- */
+const shots = computed(() => {
+  const d = detail.value;
+  if (!d) return [] as { src: string; alt: string }[];
+  const list = (d.gallery ?? [])
+    .slice()
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((g, i) => ({
+      src: imageByAlt(g.alt) ?? imageFor(d.skuCode, g.alt) ?? imageFor(d.skuCode, d.imageAlt),
+      alt: g.alt || `${d.name} 第 ${i + 1} 张`,
+    }));
+  // 图集为空时至少给一张主图，避免 stage 空白
+  return list.length ? list : [{ src: imageFor(d.skuCode, d.imageAlt), alt: d.imageAlt || d.name }];
+});
 const activeShot = ref(0);
 const thumbEls: HTMLElement[] = [];
 
@@ -104,58 +152,59 @@ function onShotKey(e: KeyboardEvent) {
   }
 }
 
-/* ---------- 规格 / 数量 / 价格 ---------- */
+/* ---------- 规格选择：chosen 是每个组的 value 下标 ---------- */
 const chosen = ref<number[]>([]);
 const qty = ref(1);
-const fav = ref(false);
+const adding = ref(false);
 
 function initChoice() {
   const d = detail.value;
   chosen.value = d
-    ? d.skuGroups.map((g) => {
+    ? (d.skuGroups ?? []).map((g) => {
         const hit = g.values.findIndex((v) => (v.stock ?? d.stock) > 0);
         return hit < 0 ? 0 : hit;
       })
     : [];
   qty.value = 1;
-  fav.value = false;
   activeShot.value = 0;
 }
 
-const delta = computed(() => {
+/** 选中组合 → `规格:250g 罐装|版本:标准版`（后端 `specPath` 已按组名升序，前端按同序拼）。 */
+const specKey = computed(() => {
   const d = detail.value;
-  if (!d) return 0;
-  return d.skuGroups.reduce((sum, g, i) => sum + (g.values[chosen.value[i]]?.priceDelta ?? 0), 0);
+  if (!d) return '';
+  const groups = d.skuGroups ?? [];
+  if (!groups.length) return '';
+  return groups
+    .map((g, i) => {
+      const value = g.values[chosen.value[i]];
+      return value ? `${g.name}:${value.name}` : '';
+    })
+    .filter(Boolean)
+    .join('|');
 });
 
-const unitPrice = computed(() => Math.max(0, (detail.value?.price ?? 0) + delta.value));
-
-const oldPrice = computed(() => {
+/** 选中的 SKU 行；无规格组时取最低价行（后端 `skus` 已按价格升序）。 */
+const sku = computed<ProductSkuVO | null>(() => {
   const d = detail.value;
-  return d?.listPrice ? Math.max(0, d.listPrice + delta.value) : 0;
+  if (!d?.skus?.length) return null;
+  if (!specKey.value) return d.skus[0];
+  return d.skus.find((s) => s.specPath.join('|') === specKey.value) ?? null;
 });
 
-const saving = computed(() => {
-  const d = detail.value;
-  return d?.listPrice ? Math.max(0, d.listPrice - d.price) : 0;
-});
+const unitPrice = computed(() => num(sku.value?.price ?? detail.value?.price));
+const marketPrice = computed(() => num(sku.value?.marketPrice ?? detail.value?.listPrice));
+const saving = computed(() => Math.max(0, marketPrice.value - unitPrice.value));
 
-const specs = computed(() => {
-  const d = detail.value;
-  if (!d) return '标准规格';
-  const names = d.skuGroups.map((g, i) => g.values[chosen.value[i]]?.name).filter(Boolean);
-  return names.length ? names.join(' · ') : '标准规格';
-});
-
-/** 可售库存取商品库存与各规格库存的最小值 */
-const stock = computed(() => {
-  const d = detail.value;
-  if (!d) return 0;
-  return d.skuGroups.reduce((min, g, i) => {
-    const v = g.values[chosen.value[i]];
-    return Math.min(min, v?.stock ?? d.stock);
-  }, d.stock);
-});
+const specs = computed(() => sku.value?.specText ?? '标准规格');
+const stock = computed(() => sku.value?.stock ?? detail.value?.stock ?? 0);
+/** 低库存阈值由服务端 `detail.lowStockThreshold` 下发（SYS_CONFIG）；不再 `?? 50` 兜底。 */
+const lowStock = computed(() => stock.value < (detail.value?.lowStockThreshold ?? config.lowStockThreshold));
+const soldOut = computed(() => stock.value === 0);
+/** 包邮门槛同样来自 SYS_CONFIG，不在模板里写死 199（§8.2）。 */
+const freeShippingText = computed(() =>
+  config.loaded ? `满 ${config.freeShippingThreshold} 元包邮` : '满额包邮'
+);
 
 watch(stock, (s) => {
   qty.value = Math.max(1, Math.min(qty.value, s || 1));
@@ -169,39 +218,92 @@ function bump(dir: number) {
   qty.value = Math.max(1, Math.min(qty.value + dir, stock.value || 1));
 }
 
-/* ---------- 附属数据 ---------- */
-const peekReviews = computed(() => reviewsFor(id.value).slice(0, 2));
-
-const similar = computed(() => {
+/** 某组某值的可售库存：有 SKU 行就用行上的，否则回落到组内声明的 */
+function valueStock(gi: number, vi: number): number {
   const d = detail.value;
-  if (!d) return [];
-  return allListings.filter((p) => p.category === d.category && p.id !== d.id).slice(0, 4);
-});
-
-/* ---------- 下单动作 ---------- */
-function addToCart() {
-  const d = detail.value;
-  if (!d) return false;
-  cart.add(d, qty.value, specs.value);
-  return true;
+  const g = d?.skuGroups?.[gi];
+  const declared = g?.values[vi]?.stock;
+  if (declared !== null && declared !== undefined) return declared;
+  return d?.stock ?? 0;
 }
 
-function buyNow() {
-  if (addToCart()) router.push('/checkout');
+/* ---------- 同类推荐：同分类，走服务端 ----------
+ * 详情 VO 只带 `categoryName` 不带 `categoryId`，所以先用分类树把名字翻回 id。
+ */
+const similar = ref<ProductCardVO[]>([]);
+const categoryId = ref('');
+
+async function resolveCategory() {
+  const d = detail.value;
+  if (!d?.categoryName) return;
+  try {
+    const tree = await allCategories();
+    for (const root of tree) {
+      if (root.name === d.categoryName) {
+        categoryId.value = root.id;
+        return;
+      }
+      const sub = (root.children ?? []).find((c) => c.name === d.categoryName);
+      if (sub) {
+        categoryId.value = sub.id;
+        return;
+      }
+    }
+  } catch {
+    categoryId.value = '';
+  }
+}
+
+async function loadSimilar() {
+  const d = detail.value;
+  if (!d) return;
+  await resolveCategory();
+  try {
+    const page = await listProducts({
+      categoryId: categoryId.value || undefined,
+      page: 1,
+      pageSize: 5,
+    });
+    similar.value = page.records.filter((p) => p.id !== d.id).slice(0, 4);
+  } catch {
+    similar.value = [];
+  }
+}
+
+/* ---------- 下单动作 ---------- */
+async function addToCart(): Promise<boolean> {
+  const s = sku.value;
+  if (!s) {
+    cart.notify('该规格暂时无法购买');
+    return false;
+  }
+  if (adding.value) return false;
+  adding.value = true;
+  try {
+    const ok = await cart.add(s.id, qty.value);
+    if (ok) cart.notify(`${detail.value?.name} 已加入购物车`);
+    return ok;
+  } finally {
+    adding.value = false;
+  }
+}
+
+async function buyNow() {
+  if (await addToCart()) router.push('/checkout');
 }
 
 function contactService() {
-  cart.toast = '演示环境没有真实客服会话';
-  window.setTimeout(() => (cart.toast = ''), 2200);
+  cart.notify('演示环境没有真实客服会话');
+}
+
+function toggleFav() {
+  cart.notify('收藏功能本期未开通（8208）');
 }
 
 /* 换商品时整页复位 */
 watch(id, () => {
-  initChoice();
-  boot();
+  void load();
 });
-
-initChoice();
 </script>
 
 <template>
@@ -209,13 +311,13 @@ initChoice();
     <nav v-if="detail" class="crumbs" aria-label="面包屑">
       <RouterLink to="/shop">商城首页</RouterLink>
       <Icon name="caret-right" :size="12" />
-      <RouterLink :to="`/shop/list?cat=${detail.category}`">{{ detail.category }}</RouterLink>
+      <RouterLink :to="`/shop/list?cat=${categoryId}`">{{ detail.categoryName }}</RouterLink>
       <Icon name="caret-right" :size="12" />
       <span class="crumb-now" :title="detail.name">{{ detail.name }}</span>
     </nav>
 
     <!-- 骨架 -->
-    <div v-if="!ready" class="top" aria-busy="true">
+    <div v-if="!ready && !error" class="top" aria-busy="true">
       <div class="skel-gallery">
         <div class="skeleton skel-thumbs"></div>
         <div class="skeleton skel-stage"></div>
@@ -231,12 +333,14 @@ initChoice();
       </div>
     </div>
 
-    <!-- 未找到 -->
+    <!-- 未找到 / 加载失败 -->
     <div v-else-if="!detail" class="empty pd-empty">
       <Icon name="warning-circle" :size="32" />
-      <strong>商品不存在或已下架</strong>
-      <span>示例数据只有有限的 SKU，换一个看看。</span>
+      <strong>{{ error || '商品不存在或已下架' }}</strong>
+      <span v-if="error">请确认后端与网关已启动后重试。</span>
+      <span v-else>该商品可能已下架，或链接中的 id 不对。</span>
       <div class="pd-empty-acts">
+        <button v-if="error" class="btn primary sm" type="button" @click="load">重试</button>
         <RouterLink to="/shop/list" class="btn primary sm">去全部商品</RouterLink>
         <RouterLink to="/shop" class="btn ghost sm">回到首页</RouterLink>
       </div>
@@ -279,22 +383,22 @@ initChoice();
             <h1>{{ detail.name }}</h1>
             <p class="p-sub">{{ detail.subtitle }}</p>
             <div class="p-tags">
-              <span v-for="t in detail.tags" :key="t" class="tag">{{ t }}</span>
-              <span class="tag tag-jade">{{ detail.brand }}</span>
+              <span v-for="t in detail.tagNames" :key="t" class="tag">{{ t }}</span>
+              <span class="tag tag-jade">{{ detail.brandName }}</span>
             </div>
           </header>
 
           <div class="p-price">
             <p class="pr-row">
               <span class="price num pr-main"><i class="sym">¥</i>{{ yuan(unitPrice) }}</span>
-              <span v-if="oldPrice" class="price old num">¥{{ yuan(oldPrice) }}</span>
+              <span v-if="marketPrice > unitPrice" class="price old num">¥{{ yuan(marketPrice) }}</span>
               <span v-if="saving > 0" class="chip save">省 ¥{{ yuan(saving) }}</span>
             </p>
             <p class="pr-meta">
-              <span>已售 <b class="num">{{ compactCount(detail.sold) }}</b></span>
+              <span>已售 <b class="num">{{ compactCount(detail.soldCount) }}</b></span>
               <span class="dot"></span>
               <Icon name="star" :size="13" weight="fill" />
-              <span class="num">{{ detail.rating.toFixed(1) }}</span>
+              <span class="num">{{ num(detail.rating).toFixed(1) }}</span>
               <span class="dot"></span>
               <span>好评 <b class="num">{{ detail.positiveRate }}%</b></span>
               <RouterLink :to="`/shop/product/${detail.id}/reviews`" class="rev-link">
@@ -304,7 +408,7 @@ initChoice();
             </p>
           </div>
 
-          <div class="match">
+          <div v-if="detail.matching.length" class="match">
             <div class="match-head">
               <h2>体质匹配</h2>
               <RouterLink to="/ai/tongue" class="match-again">
@@ -324,7 +428,7 @@ initChoice();
             <p class="match-note">匹配度来自你的舌象读取结果，仅作选购参考，不构成诊疗建议。</p>
           </div>
 
-          <div class="skus">
+          <div v-if="detail.skuGroups.length" class="skus">
             <section v-for="(g, gi) in detail.skuGroups" :key="g.name" class="sku-group">
               <h3 class="sku-label">
                 {{ g.name }}
@@ -337,13 +441,15 @@ initChoice();
                   type="button"
                   class="sku-btn"
                   :class="{ on: chosen[gi] === vi }"
-                  :disabled="(v.stock ?? detail.stock) === 0"
-                  :title="(v.stock ?? detail.stock) === 0 ? '暂时缺货' : undefined"
+                  :disabled="valueStock(gi, vi) === 0"
+                  :title="valueStock(gi, vi) === 0 ? '暂时缺货' : undefined"
                   @click="pick(gi, vi)"
                 >
                   <span>{{ v.name }}</span>
-                  <i v-if="v.priceDelta" class="delta">{{ v.priceDelta > 0 ? '加' : '减' }} ¥{{ yuan(Math.abs(v.priceDelta)) }}</i>
-                  <i v-if="(v.stock ?? detail.stock) === 0" class="oos">暂时缺货</i>
+                  <i v-if="num(v.priceDelta)" class="delta">
+                    {{ num(v.priceDelta) > 0 ? '加' : '减' }} ¥{{ yuan(Math.abs(num(v.priceDelta))) }}
+                  </i>
+                  <i v-if="valueStock(gi, vi) === 0" class="oos">暂时缺货</i>
                 </button>
               </div>
               <p v-if="g.hint" class="sku-hint">{{ g.hint }}</p>
@@ -363,26 +469,24 @@ initChoice();
             </span>
             <span class="pq-stock">
               库存 <b class="num">{{ stock }}</b> 件
-              <em v-if="stock < 80" class="pq-low">仅剩 {{ stock }} 件</em>
+              <em v-if="lowStock && !soldOut" class="pq-low">仅剩 {{ stock }} 件</em>
+              <em v-else-if="soldOut" class="pq-low">已售罄</em>
             </span>
           </div>
 
           <div class="p-ship">
             <span class="ps-main">
               <Icon name="map-pin" :size="14" />
-              浙江杭州 西湖区
+              {{ detail.shop?.displayName ?? '海屋严选' }}
             </span>
             <span class="ps-chips">
-              <span class="chip">满 199 包邮</span>
-              <span class="chip">24 小时内出库</span>
-            </span>
-            <span class="ps-act">
-              <button class="btn ghost sm" type="button" disabled title="演示环境不接入地址服务">更换</button>
-              <em>演示环境不接入地址服务</em>
+              <span class="chip">{{ freeShippingText }}</span>
+              <span class="chip">{{ detail.shipHours }} 小时内出库</span>
+              <span v-if="detail.freeShipping" class="chip">单品包邮</span>
             </span>
           </div>
 
-          <ul class="svc-grid">
+          <ul v-if="detail.services.length" class="svc-grid">
             <li v-for="s in detail.services" :key="s.title">
               <span class="svc-icon"><Icon :name="s.icon" :size="16" /></span>
               <span class="svc-txt">
@@ -393,22 +497,20 @@ initChoice();
           </ul>
 
           <div class="p-acts">
-            <button class="btn primary lg" type="button" @click="addToCart">
+            <button class="btn primary lg" type="button" :disabled="adding || soldOut" @click="addToCart">
               <Icon name="cart" :size="17" />
-              <span>加入购物车</span>
+              <span>{{ soldOut ? '已售罄' : adding ? '加入中…' : '加入购物车' }}</span>
             </button>
-            <button class="btn trade lg" type="button" @click="buyNow">
+            <button class="btn trade lg" type="button" :disabled="soldOut" @click="buyNow">
               <span>立即购买</span>
             </button>
             <button
               class="icon-btn act-fav"
               type="button"
-              :class="{ on: fav }"
-              :aria-label="fav ? '取消收藏' : '收藏商品'"
-              :aria-pressed="fav"
-              @click="fav = !fav"
+              aria-label="收藏商品"
+              @click="toggleFav"
             >
-              <Icon name="star" :size="17" :weight="fav ? 'fill' : 'regular'" />
+              <Icon name="star" :size="17" />
             </button>
             <button class="act-text" type="button" @click="contactService">
               <Icon name="chats-circle" :size="16" />
@@ -427,11 +529,11 @@ initChoice();
       </section>
 
       <!-- 商品亮点 -->
-      <section class="sec reveal">
+      <section v-if="detail.highlights.length" class="sec reveal">
         <header class="sec-head">
           <div>
             <h2>商品亮点</h2>
-            <p>由{{ detail.brand }}供货，页面文案与商品同批校对</p>
+            <p>由{{ detail.brandName }}供货，页面文案与商品同批校对</p>
           </div>
         </header>
         <ul class="hi-list">
@@ -442,8 +544,8 @@ initChoice();
         </ul>
       </section>
 
-      <!-- 详情段落 -->
-      <section class="sec reveal">
+      <!-- 详情段落（§8.2：detailBlocks[].paras） -->
+      <section v-if="detail.detailBlocks.length" class="sec reveal">
         <header class="sec-head">
           <div>
             <h2>详情段落</h2>
@@ -454,7 +556,7 @@ initChoice();
           </RouterLink>
         </header>
         <div class="paras">
-          <article v-for="s in detail.sections" :key="s.title" class="para">
+          <article v-for="s in detail.detailBlocks" :key="s.title" class="para">
             <h3>{{ s.title }}</h3>
             <p v-for="(p, i) in s.paras" :key="`${s.title}-${i}`">{{ p }}</p>
           </article>
@@ -462,11 +564,11 @@ initChoice();
       </section>
 
       <!-- 规格参数 -->
-      <section class="sec reveal">
+      <section v-if="detail.attributes.length" class="sec reveal">
         <header class="sec-head">
           <div>
             <h2>规格参数</h2>
-            <p>示例数据，实际以商品包装与说明书为准</p>
+            <p>实际以商品包装与说明书为准</p>
           </div>
         </header>
         <dl class="attrs">
@@ -477,12 +579,12 @@ initChoice();
         </dl>
       </section>
 
-      <!-- 评价摘要 -->
+      <!-- 评价摘要（v1.5 无评价正文，8208） -->
       <section class="sec reveal">
         <header class="sec-head">
           <div>
             <h2>评价摘要</h2>
-            <p>共 {{ detail.reviewCount }} 条，以下为最新两条</p>
+            <p>共 {{ detail.reviewCount }} 条，本期只提供印象词与好评率</p>
           </div>
           <RouterLink :to="`/shop/product/${detail.id}/reviews`" class="sec-link">
             全部评价 <Icon name="arrow-right" :size="13" />
@@ -494,12 +596,12 @@ initChoice();
             <b class="num">{{ detail.positiveRate }}</b>
             <span>% 好评</span>
           </p>
-          <ul class="rv-tags">
+          <ul v-if="detail.reviewTags.length" class="rv-tags">
             <li v-for="t in detail.reviewTags" :key="t.name">
               <button
                 type="button"
                 class="rv-tag"
-                :class="{ neg: t.sentiment === 'neg' }"
+                :class="{ neg: t.sentiment === 'negative' }"
                 @click="router.push(`/shop/product/${id}/reviews`)"
               >
                 {{ t.name }} <span class="num">{{ t.count }}</span>
@@ -508,23 +610,10 @@ initChoice();
           </ul>
         </div>
 
-        <ul class="rv-list">
-          <li v-for="r in peekReviews" :key="r.id" class="rv-item">
-            <header class="rv-head">
-              <span class="rv-avatar">{{ r.author.initials }}</span>
-              <span class="rv-who">
-                <strong>{{ r.author.name }}</strong>
-                <em>{{ r.author.tag }} · {{ r.date }}</em>
-              </span>
-              <span class="rv-stars">
-                <Icon v-for="n in r.rating" :key="n" name="star" :size="12" weight="fill" />
-              </span>
-            </header>
-            <p class="rv-specs">已选：{{ r.specs }}</p>
-            <p class="rv-body">{{ r.content }}</p>
-            <p v-if="r.reply" class="rv-reply"><strong>商家回复：</strong>{{ r.reply }}</p>
-          </li>
-        </ul>
+        <p class="rv-empty-note">
+          <Icon name="warning-circle" :size="14" />
+          商品评价正文本期未开通（8208），暂不展示具体评价。
+        </p>
 
         <RouterLink :to="`/shop/product/${detail.id}/reviews`" class="btn ghost">
           查看全部评价
@@ -537,9 +626,9 @@ initChoice();
         <header class="sec-head">
           <div>
             <h2>同类推荐</h2>
-            <p>同在「{{ detail.category }}」分类下被一起浏览</p>
+            <p>同在「{{ detail.categoryName }}」分类下被一起浏览</p>
           </div>
-          <RouterLink :to="`/shop/list?cat=${detail.category}`" class="sec-link">
+          <RouterLink :to="`/shop/list?cat=${categoryId}`" class="sec-link">
             更多同类 <Icon name="arrow-right" :size="13" />
           </RouterLink>
         </header>
@@ -550,14 +639,14 @@ initChoice();
     </template>
 
     <!-- 移动端吸底购买条 -->
-    <div v-if="ready && detail" class="buybar">
+    <div v-if="ready && detail && !soldOut" class="buybar">
       <div class="bb-in container">
         <p class="bb-price">
           <span class="price num"><i class="sym">¥</i>{{ yuan(unitPrice) }}</span>
-          <span v-if="oldPrice" class="price old num">¥{{ yuan(oldPrice) }}</span>
+          <span v-if="marketPrice > unitPrice" class="price old num">¥{{ yuan(marketPrice) }}</span>
         </p>
         <div class="bb-acts">
-          <button class="btn primary sm" type="button" @click="addToCart">加入购物车</button>
+          <button class="btn primary sm" type="button" :disabled="adding" @click="addToCart">加入购物车</button>
           <button class="btn trade sm" type="button" @click="buyNow">立即购买</button>
         </div>
       </div>
@@ -1353,6 +1442,23 @@ initChoice();
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 18px;
+}
+
+.rv-empty-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font-size: 12.5px;
+
+  :deep(svg) {
+    color: var(--trade);
+  }
 }
 
 .rv-item {

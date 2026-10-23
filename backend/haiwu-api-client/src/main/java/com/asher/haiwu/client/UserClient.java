@@ -46,6 +46,16 @@ public interface UserClient {
     @PostMapping("/internal/v1/points/change")
     ApiResponse<PointBalanceVO> changePoints(@RequestBody PointsChangeRequest request);
 
+    /**
+     * #1 积分余额只读（结算预览的 {@code availablePoints}）。
+     *
+     * <p>§5.2 的矩阵是封闭清单，但这一条**不新增调用边**：它仍属于 #1「shop → user」这条已有的
+     * 读写链路，只是把「读余额」从「写余额」里拆出来——预览是纯计算、不写库，不能借用
+     * {@code changePoints} 的写接口取数（那会真的动积分）。返回的 {@code changed} 恒 {@code false}。
+     */
+    @GetMapping("/internal/v1/points/{userId}/balance")
+    ApiResponse<PointBalanceVO> pointBalance(@PathVariable("userId") Long userId);
+
     /** #1 成长值只增不减；重复调用靠 bizKey 幂等 */
     @PostMapping("/internal/v1/growth/grant")
     ApiResponse<PointBalanceVO> grantGrowth(@RequestBody GrowthGrantRequest request);

@@ -49,10 +49,11 @@ haiwu:
     access-token-ttl: 30m
     refresh-token-ttl: 30d
   captcha:
-    # §2.5：expires 5 分钟、同 (target,scene) 60s 频控、同 IP 每小时 ≤10
+    # §2.5：expires 5 分钟、同 (target,scene) 60s 频控、同 IP 每小时 ≤10、同 target 每日 ≤10
     ttl: 5m
     target-interval: 60s
     ip-hour-limit: 10
+    target-day-limit: 10
   internal:
     token: ${HAIWU_INTERNAL_TOKEN:haiwu-dev-internal-token}
 

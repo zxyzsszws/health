@@ -4,7 +4,7 @@ import Icon from '@/components/Icon.vue';
 import BaseChart from '@/components/Charts/BaseChart.vue';
 import ProductCard from '@/components/ProductCard.vue';
 import { bloodPressureSeries, carePlan, examItems, profile, reports, sleepSeries, vitalCards, weightSeries } from '@/api/health';
-import { findProduct } from '@/api/shop';
+import { useCards } from '@/composables/useCards';
 import { useUserStore } from '@/stores/user';
 
 const user = useUserStore();
@@ -109,7 +109,8 @@ const chartOption = computed(() => {
   };
 });
 
-const kit = ['sku-chenpu', 'sku-footbath', 'sku-scale'];
+const kitIds = ref(['sku-chenpu', 'sku-footbath', 'sku-scale']);
+const { cards: kitCards } = useCards(kitIds);
 const planOpen = ref(carePlan.groups[0].title);
 const showNormal = ref(false);
 </script>
@@ -257,7 +258,7 @@ const showNormal = ref(false);
         <section class="block card">
           <header class="block-head"><h2>方案对应商品</h2></header>
           <div class="side-kits">
-            <ProductCard v-for="id in kit" :key="id" :product="findProduct(id)" compact />
+            <ProductCard v-for="c in kitCards" :key="c.id" :product="c" compact />
           </div>
           <RouterLink to="/shop/list?cat=养生茶饮" class="btn ghost sm block">
             看全部养生茶饮

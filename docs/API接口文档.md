@@ -1,6 +1,6 @@
 # 海屋筹 API 接口文档
 
-> 版本：**v1.5-contract-1.0**（对应 `docs/数据库设计v1.5.md`，30 表 / 468 列）
+> 版本：**v1.5-contract-1.0**（对应 `docs/数据库设计v1.5.md`，29 表 / 455 列；验证码已迁 Redis）
 > 定位：前后端**唯一权威契约**。后端照本文实现，前端照本文切换真接口；与代码冲突时，以本文为准并修改代码。
 > 上游依据：`docs/后端技术方案.md`（版本基线）、`docs/数据库设计v1.5.md`（字段与枚举权威）、`docs/后端完整路线.md`（阶段划分与 Q1–Q5 决策）、`frontend/src/types/*`（前端现有形状）。
 
@@ -23,12 +23,12 @@
 | R9 | 路径与已有 controller | 30 个空壳 controller 已占用 `/api/v1/<service>/<kebab表名>`；网关**无 StripPrefix**，下游自带全路径；`/api/v1/user/user`、`/api/v1/shop/shop`、`/api/v1/community/community-post` 是叠词现状 | **保留全部已有 base 路径，不改名**（改名要动网关路由与前端 base，收益为负）。但**只有本文档登记过的资源才允许实现方法**；未登记的空壳保持无方法（自动 404），这是安全边界而非疏漏。业务动作接口挂 `<base>/<action>`。 | 无 |
 | R10 | 鉴权完全未落地 | 无 jjwt 依赖引入、无网关 `GlobalFilter`、无 `UserContext`，`ErrorCode.UNAUTHORIZED` 是空号；前端 `loggedIn` 硬编码 `true` | 本文档 §2 定稿 `Authorization: Bearer` + access(30min JWT，不落库)/refresh(30d 不透明串，SHA-256 摘要落 `USER_TOKEN`) 双令牌。P0 必须新增 `AuthController` 与网关 `AuthGlobalFilter`。 | 新增 2 个类 + 引入 jjwt |
 | R11 | 注册入口 | `USER` 允许 `username/password_hash` 为 NULL（验证码用户），但前端只有「手机号+验证码」一种登录方式 | **v1.5 无独立注册接口**：验证码登录时手机号不存在即自动建号（`register_source='app'`）。健康档案**不由 user 服务创建**，由前端首访 `/health` 时调 `POST /api/v1/health/health-profile`（`uk_user_id` 幂等 upsert）。 | 无表变更 |
-| R12 | **文件服务缺位**（新发现的真实缺口） | 30 表中有 8 个 `*_file_id` / `file_id` 列逻辑引用 `file-service`，**该服务与库在本仓库根本不存在**；而 `TONGUE_RECORD.image_file_id` 是 `NOT NULL`、`POST_MEDIA.file_id` 也是 `NOT NULL` | **v1.5 所有 `fileId` 恒为 `0`**，语义「未接入对象存储」；后端**不返回任何图片 URL**，前端继续用 `src/assets` 按 `skuCode`/`productId`/`postId` 的本地映射渲染。媒体上传能力整体标 `8213 未开通`。此条需回写为 `数据库设计v1.5.md` §0.5 的第 15 条降级项。 | 无表变更；前端保留素材映射 |
+| R12 | **文件服务缺位**（新发现的真实缺口） | 29 表中有 8 个 `*_file_id` / `file_id` 列逻辑引用 `file-service`，**该服务与库在本仓库根本不存在**；而 `TONGUE_RECORD.image_file_id` 是 `NOT NULL`、`POST_MEDIA.file_id` 也是 `NOT NULL` | **v1.5 所有 `fileId` 恒为 `0`**，语义「未接入对象存储」；后端**不返回任何图片 URL**，前端继续用 `src/assets` 按 `skuCode`/`productId`/`postId` 的本地映射渲染。媒体上传能力整体标 `8213 未开通`。此条需回写为 `数据库设计v1.5.md` §0.5 的第 15 条降级项。 | 无表变更；前端保留素材映射 |
 | R13 | 错误码太少 | `ErrorCode` 枚举只有 10 个值，类注释写「完整码表在 API接口文档.md 定稿后扩充」 | 本文档 §6 定稿编码规则与全量码表（约 90 个），**`ErrorCode` 枚举须按 §6 扩充**；`4221`/`8201`/`8202` 三个已被其它文档引用的码值不得改动。 | 扩充枚举 |
 | R14 | 敏感列与实现细节列 | 实体直出即泄露（`password_hash`、明文 `phone`、`channel_payload`、`raw_result`）；生成列与兜底列（`default_uk`/`active_uk`/`accepted_uk`/`spec_combo_key`）是实现细节 | 见 §1.10 黑名单，**一律不得出现在任何响应**。`phone` 只在两处返回明文（地址 CRUD 回填、下单快照写入），展示位一律脱敏 `"138****6620"`。 | VO 层约束 |
-| R15 | 积分与成长值基数 | `SYS_CONFIG.points_per_yuan=100`（1 元 = 100 积分）、`level_silver_growth=3000`/`level_gold_growth=6000`，但**没有任何文档定义过成长值的获取速率** | 定稿：确认收货时 `points += floor(payAmount × pointsPerYuan)`、`growth_value += floor(payAmount)`，即**成长值 1 元 = 1 点，与积分不同基数**。若两者同用 100 基数，30 元即银卡、60 元即金卡，门槛形同虚设。**该裁决需产品确认，确认前 P2 不实现发放**（详见 §4.2.13） | 发放逻辑待定 |
+| R15 | 积分与成长值基数 | `SYS_CONFIG.points_per_yuan=100`（1 元 = 100 积分）、`level_silver_growth=3000`/`level_gold_growth=6000`，但**没有任何文档定义过成长值的获取速率** | 定稿：确认收货时 `points += floor(payAmount × pointsPerYuan)`、`growth_value += floor(payAmount)`，即**成长值 1 元 = 1 点，与积分不同基数**。若两者同用 100 基数，30 元即银卡、60 元即金卡，门槛形同虚设。**产品已于 2026-10-23 确认该口径**，P2 已按此实现发放（详见 §4.2.13） | 已确认，P2 落地 |
 
-**贯穿全文档的一条硬约束**：本文档不新增表、不新增列。v1.5 的 30 表 / 468 列不变量优先于任何接口便利性。凡接口形状需要新字段而 DB 无处安放的，一律进 §7 降级清单，而不是改 schema。
+**贯穿全文档的一条硬约束**：本文档不新增表、不新增列。v1.5 的 29 表 / 455 列不变量优先于任何接口便利性。凡接口形状需要新字段而 DB 无处安放的，一律进 §7 降级清单，而不是改 schema。
 
 ---
 
@@ -173,8 +173,8 @@ GET ...?page=1&pageSize=20
 | 列 | 原因 |
 | :-- | :-- |
 | `USER.password_hash` | 凭据 |
-| `USER_TOKEN.refresh_token_hash`、`VERIFICATION_CODE.code_hash` | 摘要即凭据 |
-| `VERIFICATION_CODE.code_text` | 仅 dev/test 有值，**任何环境都不下发**（联调用日志，不用接口） |
+| `USER_TOKEN.refresh_token_hash`、Redis `verify:code:*` 的 `hash` 字段 | 摘要即凭据 |
+| 验证码明文 | **任何环境都不下发**，唯一出口是后端日志 `[DEV-CODE]`（§2.5）。v1.5 起 `VERIFICATION_CODE.code_text` 列已随表删除 |
 | `ADDRESS.default_uk`、`CARE_PLAN.active_uk`、`POST_COMMENT.accepted_uk` | 生成列，唯一性载体 |
 | `PRODUCT_SKU.spec_combo_key` | JSON 无法建唯一索引的实现兜底列 |
 | `PAYMENT.channel_payload`、`TONGUE_ANALYSIS.raw_result` | 排障原文，仅审计 |
@@ -258,20 +258,33 @@ GET ...?page=1&pageSize=20
 
 **并发只刷一次**：多个请求同时收到 `401` 时，刷新必须单飞（共享同一个 in-flight promise），否则轮换机制会把并发请求的 refreshToken 互相作废。这是前端拦截器的强制实现要求。
 
-### 2.5 验证码（`VERIFICATION_CODE`）
+### 2.5 验证码（Redis，v1.5 起不落库）
 
-| 列 | 接口侧语义 |
+验证码存在 Redis，**不再有 `VERIFICATION_CODE` 表**。对外契约（路径、参数、返回码、错误码、`data` 形状）与落库时完全一致，变的只是存储。四类键：
+
+| 键 | 类型 | 内容 | TTL |
+| :-- | :-- | :-- | :-- |
+| `verify:code:{scene}:{target}` | HASH | `hash`（六位数字的 SHA-256，禁止明文）、`attempts`、`sentAt` | 5 分钟 |
+| `verify:cool:{scene}:{target}` | STRING | `"1"`，存在即冷却中 | 60 秒 |
+| `verify:send:{target}:{yyyyMMdd}` | STRING | 当日已发条数 | 到次日 00:00 |
+| `verify:ip:{ip}` | ZSET | 发送时刻成员，用于滚动一小时窗 | 3660 秒 |
+
+| 语义 | 实现 |
 | :-- | :-- |
-| `target` | 手机号或邮箱，`varchar(64)` |
-| `scene` | CHECK 五值：`login` `register` `reset_password` `bind_phone` `delete_account`。v1.5 只使用 `login`（首登即注册，R11）；其余四值**保留取值但不开放接口**（`8214` 未开通） |
-| `code_hash` | 六位数字的哈希，禁止明文 |
-| `code_text` | 仅 dev/test 写入便于联调，**任何环境都不经接口下发**（§1.10） |
-| `status` | CHECK 四值：`sent` `verified` `expired` `used` |
-| `attempts` / `max_attempts` | 默认上限 5，超限作废该条并需重新发送（`1003`） |
-| `expires_at` | 5 分钟 |
-| `send_ip` | 频控辅助键 |
+| `target` / `scene` | 同上；`scene` 五值不变，v1.5 只用 `login`，其余 `8214` 未开通 |
+| 明文 | 从不入库也不入 Redis；唯一出口是日志 `[DEV-CODE] target=... code=...`（§1.10） |
+| 单次消费 | 比对通过即在同一段 Lua 内 `DEL`，同一码第二次必然 `1001` |
+| 次数上限 | 常量 5（原 `max_attempts` 默认值）。错码 `attempts += 1`；第 5 次仍错即删键并返回 `1003` |
+| 过期 | 键 TTL 到期，等同原 `expires_at` 已过；「无码」与「已过期」都返回 `1001` |
+| 重发 | 先 `DEL` 旧码再写新码，旧码立即失效 |
 
-频控：同一 `(target, scene)` 60 秒内只允许 1 条、同一 IP 每小时 ≤10 条，违反返回 `1004` 并携带 `retryAfterSeconds`。v1.5 **不接真实短信/邮件网关**，验证码通过日志输出（`[DEV-CODE] target=... code=...`），文档如实标注为演示链路。
+频控：同一 `(target, scene)` 60 秒内只允许 1 条、同一 IP 每小时 ≤10 条、同一 `target` 每日 ≤10 条（末条为本次迁 Redis 新增，比原方案更严）。三条限制都在写入前判定，被拒的请求不消耗配额。违反返回 `1004` 并携带 `retryAfterSeconds`。
+
+判定与写入各由一段 Lua 脚本原子完成（`VerificationCodeStore`）：拆成多条命令会留出并发猜码与重复写入的窗口。Redis 单线程执行脚本，天然串行。
+
+**已知代价**：Redis 未开 AOF 时，容器重启会丢失全部在途验证码，用户需重新获取（不影响已登录会话，refresh token 在 MySQL）。compose 已开 `--appendonly yes --appendfsync everysec`；另需注意 `--maxmemory-policy allkeys-lru` 在内存打满时会提前淘汰验证码键，与 TTL 一样表现为 `1001`。
+
+v1.5 **不接真实短信/邮件网关**，验证码通过日志输出，文档如实标注为演示链路。
 
 ### 2.6 鉴权接口清单
 
@@ -446,7 +459,7 @@ GET ...?page=1&pageSize=20
 ### 4.1 用户域 `haiwu-user`
 
 登记资源：`/api/v1/user/user`、`/api/v1/user/address`、`/api/v1/user/user-token`、`/api/v1/user/sys-config`、`/api/v1/user/region`。
-**不登记**（保持空壳，任何方法都 404）：`/api/v1/user/role`、`/api/v1/user/user-role`、`/api/v1/user/verification-code`（验证码只在 `auth` 下以服务层逻辑处理，不暴露裸 CRUD）、`/api/v1/user/user-token` 的裸 POST（令牌只能由 `auth` 签发）。
+**不登记**（保持空壳，任何方法都 404）：`/api/v1/user/role`、`/api/v1/user/user-role`、`/api/v1/user/user-token` 的裸 POST（令牌只能由 `auth` 签发）。v1.5 起 `/api/v1/user/verification-code` 也不再登记——验证码已迁 Redis，没有对应资源，任何方法同样是 404。
 
 #### 4.1.1 GET `/api/v1/user/user/me`（本人）
 
@@ -493,13 +506,15 @@ GET ...?page=1&pageSize=20
   "currentLevel": { "code": "SILVER", "name": "银卡", "need": 3000 },
   "nextLevel": { "code": "GOLD", "name": "金卡", "need": 6000, "gap": 2400 },
   "levels": [ { "code": "BRONZE", "name": "普通卡", "need": 0 }, { "code": "SILVER", "name": "银卡", "need": 3000 }, { "code": "GOLD", "name": "金卡", "need": 6000 } ],
-  "checkinDays": 0
+  "checkinDays": 0,
+  "orderCount": { "total": 6, "pendingPay": 1, "pendingShip": 1, "pendingRecv": 1, "completed": 3 }
 }
 ```
 
 - `greeting`（"早上好"）**由前端按时间生成**，接口不返回。
 - 等级权益文案前端内置（§0.5 第 8 条），响应不含 `perk` 字段。
 - `checkinDays` 恒 0——无签到表，`8205` 未开通，前端隐藏签到卡片。
+- `orderCount` 是 §5.4 #6 的 `OrderCountVO`，由 user 经 Feign 从 shop 取回后**并入本响应**（P2）。口径与 §4.2.9 的 `OrderStatusCountVO` **不同**：用 `total` 而非 `all`，且**不含 `closed`**——个人中心只关心待办角标。`orderCount` 为 `null` 表示 shop 不可用（§7 降级），前端按 0 显示，本接口**不得**因此返回 404/500。
 
 #### 4.1.4 地址 `/api/v1/user/address`（本人）
 
@@ -748,6 +763,7 @@ GET 响应：
     { "type": "morning", "label": "次晨达", "extraFee": "12.00", "note": "今日下单，次日 12 点前送达" },
     { "type": "pickup",  "label": "门店自提", "extraFee": "0.00", "note": "杭州西湖文三路店" }
   ],
+  "deliverySlots": ["今日 18-20 时", "明日 9-13 时", "明日 18-21 时"],
   "coupons": [],
   "invoiceEnabled": true,
   "payDeadlineMinutes": 30,
@@ -758,6 +774,9 @@ GET 响应：
 
 - `invalid[]`：下架/库存不足的行 `{skuId, reason: "off_sale"|"out_of_stock"}`，前端逐行标注。存在 `invalid` 时 `payAmount` 只按有效行计算。
 - `pointDeduct.suggestedPoints` = 在不超 `maxAmount` 前提下的最优抵扣值，前端滑块默认值用它。
+- `deliverySlots`（P2 新增）：可选配送时段，与下单时 `deliverySlot` 的校验白名单**是同一份**
+  （`ShopConfigSupport.DELIVERY_SLOTS`）。前端必须用这里下发的值回传，**不得自建一份**——两侧各写一份
+  的结果是任一侧调整后另一侧就 400。`deliveryOptions[].note` 里的门槛与运费同样由常量拼出，不写死数字。
 - `discountAmount` 恒 `"0.00"`；`coupons` 恒 `[]`。
 - 预览**不锁库存、不写库**，纯计算。有效期靠下单时的重算比对（`2009`）。
 
@@ -889,7 +908,7 @@ GET 响应：
 | 确认收货 | +`floor(payAmount × pointsPerYuan)`（100 分/元） | +`floor(payAmount)` |
 | 退款 | v1.5 不回收（无售后） | 不回收 |
 
-⚠ **本条是本文档新增的定稿裁决 R15**（见 §0 表）：成长值按 **1 元 = 1 成长值**，与积分的 1 元 = 100 分**不同基数**。理由：`level_silver_growth=3000` / `level_gold_growth=6000`，若成长值也用 100 基数，30 元即银卡、60 元即金卡，等级门槛失效。该口径此前在任何文档中都未定义，**必须与产品确认**；确认前 P2 不得实现发放逻辑。
+⚠ **本条是本文档新增的定稿裁决 R15**（见 §0 表）：成长值按 **1 元 = 1 成长值**，与积分的 1 元 = 100 分**不同基数**。理由：`level_silver_growth=3000` / `level_gold_growth=6000`，若成长值也用 100 基数，30 元即银卡、60 元即金卡，等级门槛失效。该口径此前在任何文档中都未定义，**产品已于 2026-10-23 确认**，P2 起由 shop 的确认收货调用 `UserClient.grantGrowth` 发放（`growth = floor(payAmount)`，`bizId = orderNo`，幂等由 user 侧 Redis 键承担）。
 
 发放链路：`确认收货` 时先本地事务更新 `USER`（P1 由 shop 服务经 `UserClient` 内部接口写，见 §5），P5 后改由 RabbitMQ 异步 + 业务唯一键幂等（积分流水按 `order_id` 唯一，**不新建幂等表**）。重复投递不重复加分是 P5 退出标准。
 
@@ -1322,9 +1341,11 @@ feed 项：
 | 3 | community → user | 帖子/评论作者昵称与署名 | P4 | 只读 | 本地 Caffeine 5 分钟 |
 | 4 | community → shop | 帖子关联商品卡片、收藏项的商品有效性与价格 | P4 | 只读（收藏写库前校验） | 下架只打标记不删数据 |
 | 5 | health → shop | 调理方案 `products_json` 渲染时校验商品 | P3 | 只读 | 失效项标注而非剔除 |
-| 6 | user → shop | 个人中心订单计数与各状态计数 | P2 | 只读 | 允许 60 秒陈旧 |
+| 6 | user → shop | 个人中心订单计数与各状态计数 | P2 | 只读 | 允许 60 秒陈旧（**已落地**，见 §5.4） |
 
 **没有 `AiClient`**：AI 域不被任何服务调用（它的产物经 #2 单向回写健康域）。`haiwu-api-client` 保持四个接口，不要为了对称再造一个。
+
+> **入站防线现状（P2）**：`haiwu-user` 与 `haiwu-shop` 各有一个 `InternalTokenFilter`（`/internal/v1/**` 必带令牌，缺失/不匹配 → 真实 HTTP 403 + `code 403`，比对走逐位异或不短路）。shop 的这一层是 P2 补的——在 `user → shop` 边落地前，shop 侧一条入站内部接口都没有，所以 P1 只建了出站注入。出站侧对应 `ShopFeignConfig`（shop）与 `UserFeignConfig`（user）。**新增任何入站 `/internal/v1/**` 的服务必须同时补这两层**，否则要么调用方全 403，要么接口裸奔。
 
 ### 5.3 `UserClient`（`haiwu-user`）
 
@@ -1349,11 +1370,19 @@ public interface UserClient {
     @PostMapping("/internal/v1/points/change")
     ApiResponse<PointBalanceVO> changePoints(@RequestBody PointsChangeRequest request);
 
+    /** #1 积分余额只读，供结算预览的 availablePoints；changed 恒 false */
+    @GetMapping("/internal/v1/points/{userId}/balance")
+    ApiResponse<PointBalanceVO> pointBalance(@PathVariable("userId") Long userId);
+
     /** #1 成长值只增不减；重复调用靠 bizKey 幂等 */
     @PostMapping("/internal/v1/growth/grant")
     ApiResponse<PointBalanceVO> grantGrowth(@RequestBody GrowthGrantRequest request);
 }
 ```
+
+> `pointBalance` 是 P1 落地时对 §5.3 的**补充**，不新增 §5.2 的调用边——它仍属于 #1「shop → user」
+> 这条已有的读写链路。理由：§4.2.6 的 `pointDeduct.availablePoints` 需要读余额，而预览是纯计算
+> 接口，不能借 `changePoints`（写接口）取数。返回 `PointBalanceVO`，`changed` 恒 `false`。
 
 | DTO | 字段 | 口径 |
 | :-- | :-- | :-- |
@@ -1361,7 +1390,7 @@ public interface UserClient {
 | `UserAvailabilityVO` | `userId` `available`(boolean) `status` `deleted`(boolean) | `available = status==1 && deleted_at IS NULL`。下单命中 `false` → shop 侧转 `1102` |
 | `AddressSnapshotVO` | `addressId` `receiver` `phone` `regionId` `regionText` `detail` `isDefault` | `regionText` 是**已拼好的展示文本**（`广东省/深圳市/南山区`），订单落 `receiver_region_text` 快照；`phone` 内部接口返回**明文**（对外仍脱敏，§1.10），因为是写快照用 |
 | `PointsChangeRequest` | `userId` `points`(int) `bizType` `bizId`(String) `remark` | `bizType` 白名单 `order_deduct` `order_refund` `order_reward` `admin_adjust`；`bizId` = `orderNo`。幂等见 §5.5 |
-| `GrowthGrantRequest` | `userId` `growth`(int，必须 ≥0) `bizType` `bizId` | `bizType` 白名单 `order_receive`；`growth` 按 R15（1 元 = 1 点），R15 未确认前**不得调用** |
+| `GrowthGrantRequest` | `userId` `growth`(int，必须 ≥0) `bizType` `bizId` | `bizType` 白名单 `order_receive`；`growth` 按 R15（1 元 = 1 点，产品已确认 2026-10-23），唯一调用点是 shop 的确认收货 |
 | `PointBalanceVO` | `userId` `points` `growthValue` `changed` | `changed=false` 表示命中幂等键、本次未改动——调用方据此区分「重复投递」与「真实变动」 |
 
 ### 5.4 `HealthClient` / `CommunityClient` / `ShopClient`
@@ -1416,6 +1445,10 @@ public interface ShopClient {
 }
 ```
 
+> **落地进度**：`haiwu-api-client` 里的 `ShopClient` 目前**只声明了 `orderCount`**（P2，`user → shop`）。
+> 上面两个 #4 方法是 P4「community → shop」的，届时再补进同一接口——提前声明会得到一个永远没人调、
+> 也永远没人实现的方法，反而让「调用矩阵是封闭清单」这条约束在代码里失去可读性。
+
 | DTO | 字段 | 口径 |
 | :-- | :-- | :-- |
 | `ProductBriefVO` | `productId` `skuId` `name` `skuName` `specText` `price` `marketPrice` `mainImageFileId` `offShelf` | **无图片 URL**（R12）。`price`/`marketPrice` 是 `decimal(12,2)` 字符串（R4） |
@@ -1424,7 +1457,7 @@ public interface ShopClient {
 
 ### 5.5 跨服务写的一致性（P1 定稿，P5 换轨）
 
-v1.5 的 30 张表里**没有任何幂等表或积分流水表**，`USER.points` / `USER.growth_value` 是直接列。因此：
+v1.5 的 29 张表里**没有任何幂等表或积分流水表**，`USER.points` / `USER.growth_value` 是直接列。因此：
 
 1. **幂等键落 Redis，不落库**：`points:change:{bizType}:{bizId}`，`SET key value NX EX 604800`（7 天）。命中已存在的键 → 返回当前余额且 `changed=false`，不重复加减。容器 compose 已配 `--appendonly yes`，Redis 重启不丢键。
 2. **扣积分先于建单**：下单流程 `校验可用性 → 校验/取地址快照 → 扣积分(带 orderNo) → 本地事务建单 → 建单异常时同方法内回补`。建单失败但回补也失败的情况**必然留下痕迹在日志**（`traceId` + `bizId`），由 §5.6 的对账任务兜住。
@@ -1483,10 +1516,10 @@ v1.5 的 30 张表里**没有任何幂等表或积分流水表**，`USER.points`
 
 | code | 枚举名 | message | 触发 |
 | :-- | :-- | :-- | :-- |
-| `1001` | `CAPTCHA_EXPIRED` | 验证码已过期 | `VERIFICATION_CODE.status='expired'` 或 `expires_at` 已过 |
+| `1001` | `CAPTCHA_EXPIRED` | 验证码已过期 | `verify:code:*` 键不存在：从未发送、已过期、已用、已因超次作废 |
 | `1002` | `CAPTCHA_MISMATCH` | 验证码错误 | 比对失败，`attempts += 1` |
-| `1003` | `CAPTCHA_ATTEMPTS_EXCEEDED` | 验证码尝试次数已达上限，请重新获取 | `attempts >= max_attempts(5)` |
-| `1004` | `CAPTCHA_TOO_FREQUENT` | 获取验证码过于频繁，请稍后再试 | 同 `(target,scene)` 60 秒内重复、同 IP 每小时 >10；`data.retryAfterSeconds` |
+| `1003` | `CAPTCHA_ATTEMPTS_EXCEEDED` | 验证码尝试次数已达上限，请重新获取 | 本次比对后 `attempts >= 5`，键随即删除 |
+| `1004` | `CAPTCHA_TOO_FREQUENT` | 获取验证码过于频繁，请稍后再试 | 同 `(target,scene)` 60 秒内重复、同 IP 每小时 >10、同 target 每日 >10；`data.retryAfterSeconds` |
 | `1005` | `CAPTCHA_SCENE_NOT_ENABLED` | 该验证场景本期未开通 | `scene ∈ {register, reset_password, bind_phone, delete_account}` |
 | `1102` | `ACCOUNT_DISABLED` | 账号已被禁用 | `USER.status=0` |
 | `1103` | `REFRESH_TOKEN_REVOKED` | 登录状态已失效，请重新登录 | refreshToken 已吊销 / 命中重放检测（全量吊销会话） |
@@ -1650,7 +1683,7 @@ v1.5 的 30 张表里**没有任何幂等表或积分流水表**，`USER.points`
 | `/cart` | `order/CartPage.vue` | `GET /shop/cart-item` | `PUT`、`DELETE`、`POST /shop/cart-item/merge` |
 | `/checkout` | `order/Checkout.vue` | `GET /user/address`、`POST /shop/order-main/preview` | 改地址/数量/积分 → **重新 preview**；提交 `POST /shop/order-main` |
 | `/order/success` | `order/OrderSuccess.vue` | `GET /shop/order-main/{id}` | — |
-| `/user` | `user/UserCenter.vue` | `GET /user/auth/me`、`GET /shop/orders/status-count`（内部 #6）、`GET /community/counts/by-user` | 退出 `POST /user/auth/logout` |
+| `/user` | `user/UserOverview.vue` | `GET /user/auth/me`、`GET /user/user/member-stats`（含 #6 订单计数）、`GET /community/counts/by-user` | 退出 `POST /user/auth/logout` |
 | `/user/orders` | `user/UserOrders.vue` | `GET /shop/order-main?status=&page=` | 取消/支付/确认收货 |
 | `/user/orders/:id` | `user/OrderDetail.vue` | `GET /shop/order-main/{id}` | `remark`、`cancel`、`confirm-receipt`、`/user/address/{id}` 只读快照 |
 | `/user/favorites` | `user/UserFavorites.vue` | `GET /community/user-favorite?targetType=` | 取消收藏、加购 |
@@ -1672,7 +1705,7 @@ v1.5 的 30 张表里**没有任何幂等表或积分流水表**，`USER.points`
 
 | 位置 | 现在的客户端逻辑 | 定稿 |
 | :-- | :-- | :-- |
-| `stores/cart.ts:24-30` | `count`/`subtotal`/`freeShipping`/`selectedLines`/`selectedCount`/`goodsTotal` | 即时回显可留，**提交前数字必须来自 `order-main/preview`**（R8）；`freeShipping` 的 `199` 硬编码删除，改读 `sys-config/public` 的 `freeShippingThreshold` |
+| `stores/cart.ts:24-30` | `count`/`subtotal`/`freeShipping`/`selectedLines`/`selectedCount`/`goodsTotal` | 即时回显可留，**提交前数字必须来自 `order-main/preview`**（R8）；`freeShipping` 的 `199` 硬编码删除，改读 `sys-config/public` 的 `freeShippingThreshold`。P2 已落地：`cart.ensureLoaded()` 同时调 `config.ensureLoaded()`，`DefaultLayout` 进站也拉一次 |
 | `stores/cart.ts:34-49` | `applicableCoupons`/`activeCoupon`/`discount`（取 `value` 最大者） | **整块删除**：`Coupon.scope` 是中文自由文本且从未参与过滤，服务端无选券能力（`8203`），`discountAmount` 恒 `"0.00"` |
 | `stores/cart.ts:50-54` | `freight`（本地算 199 门槛 + 晨配加价）、`payTotal` | 删除，运费与应付只认 preview 的 `freightAmount`/`payAmount` |
 | `stores/cart.ts:56-65` | `groups`（按 `shopForProduct` 字符串匹配分组） | 删除，改由 `preview` 的 `groups[]` 下发（`shopId` 分组） |
@@ -1681,7 +1714,7 @@ v1.5 的 30 张表里**没有任何幂等表或积分流水表**，`USER.points`
 | `api/shop.ts:692` | `reviewCount = round(base.sold * 0.12) + reviews.length` | **假公式删除**，读 `PRODUCT.review_count`（§4.2.3） |
 | `api/community.ts:34` 等 | `author.initials` 手工写死单字 | 服务端下发（`UserBriefVO.initials`，§5.3）；前端只渲染，不再切字 |
 | `api/community.ts:257`、`api/user.ts:137` | `date: '1 小时前'`、`time: '09-05 20:12'` 预格式化字符串 | 改回 §1.6 的标准时间格式，**相对时间由前端唯一一处 formatter 计算**（当前没有 formatter，是硬编码文本，必须新增一个而不是继续编文案） |
-| `types/shop.ts:71` | `sections: {title, paras: string[]}[]` | `detailBlocks[].paras` 源 `PRODUCT.detail_blocks`，服务端原样下发；前端不再从 `description` 切段合成 |
+| `types/shop.ts:71` | `sections: {title, paras: string[]}[]` | `detailBlocks[].paras` 源 `PRODUCT.detail_blocks`，服务端原样下发；前端不再从 `description` 切段合成。P2 已把该文件里 8 个 mock 时代类型（含本行所指的 `ProductDetailInfo`）整体删除，只留前端自持的 `Banner` |
 | `api/health.ts:85-91` | `weightSeries`/`sleepSeries` 裸数字数组 | 改 `trend` 接口的 `points[{measuredAt, value}]`（§4.3.2），裸数组契约作废 |
 | `api/user.ts:191-197` | `coupons[]` 种子与 `favProductIds`（用 `sku-chenpu` 之类语义 ID） | 券整块删除；收藏 ID 改数字主键字符串 |
 | `stores/user.ts:10` | `loggedIn = ref(true)` 硬编码 | 改 `accessToken` 是否存在 + `GET /user/auth/me` 的 401 结果 |
@@ -1698,7 +1731,7 @@ v1.5 的 30 张表里**没有任何幂等表或积分流水表**，`USER.points`
 | `OrderStatus` 等联合类型 | **照抄 §1.7 枚举常量**，不得自造 | 状态机 `actions[]` 由服务端下发后，前端 `if status===` 分支可删 |
 | `VitalCard.abnormalState` | 联合类型补 `'critical'`（§4.3.2 警告的第四个值） | 缺失会让 `critical` 记录渲染成默认态 |
 | `Coupon`（`types/user.ts`） | **整个接口删除** | 8203，无券能力 |
-| 新增 | `ApiResponse<T>`、`PageResult<T>`、`PreviewResult`、`OrderAction[]` | 需要 `src/api/http.ts`（axios 实例 + §2.4 拦截器） |
+| 新增 | `ApiResponse<T>`、`PageResult<T>`、`PreviewResult`、`OrderAction[]`、`OrderCount`（`member-stats.orderCount`） | 需要 `src/api/http.ts`（axios 实例 + §2.4 拦截器） |
 
 ---
 
@@ -1735,4 +1768,4 @@ v1.5 的 30 张表里**没有任何幂等表或积分流水表**，`USER.points`
 - `docs/后端技术方案.md` §二/§四 → 本文 §1.2、§5.5（版本约束与 MQ 一致性）
 - `docs/后端完整路线.md` §2/§3 → 本文 §5.2（调用矩阵）、§9（落地顺序）
 
-**本文档不新增表、不新增列。v1.5 的 30 表 / 468 列不变量优先于任何接口便利性。**
+**本文档不新增表、不新增列。v1.5 的 29 表 / 455 列不变量优先于任何接口便利性。**

@@ -2,19 +2,19 @@
 import { computed, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
-import { favProductIds } from '@/api/mock-user';
-import { findListing } from '@/api/shop';
+import { favProductIds } from '@/api/favorites';
+import { useCards } from '@/composables/useCards';
 import { useCartStore } from '@/stores/cart';
 import { useReveal } from '@/composables/useReveal';
-import type { Product } from '@/types/shop';
+import type { ProductCardVO } from '@/types/shop-api';
 
 useReveal();
 
 const cart = useCartStore();
 
-const base = favProductIds
-  .map((id) => findListing(id))
-  .filter((p): p is Product => !!p);
+// v1.5 无收藏表（§7 #2）：收藏 id 仍来自前端演示数据，卡片本身走后端真实商品
+const baseIds = ref<string[]>([...favProductIds]);
+const { cards: base } = useCards(baseIds);
 
 const removed = ref<Record<string, boolean>>({});
 const sort = ref<'recent' | 'price' | 'sale'>('recent');
@@ -26,20 +26,22 @@ const sorts = [
 ] as const;
 
 const visible = computed(() => {
-  const list = base.filter((p) => !removed.value[p.id]);
-  if (sort.value === 'price') return [...list].sort((a, b) => a.price - b.price);
-  if (sort.value === 'sale') return [...list].sort((a, b) => b.sold - a.sold);
+  const list = base.value.filter((p) => !removed.value[p.id]);
+  if (sort.value === 'price') return [...list].sort((a, b) => Number(a.price) - Number(b.price));
+  if (sort.value === 'sale') return [...list].sort((a, b) => b.soldCount - a.soldCount);
   return list;
 });
 
-function removeOne(p: Product) {
+function removeOne(p: ProductCardVO) {
   removed.value = { ...removed.value, [p.id]: true };
-  cart.toast = `${p.name} 已移出收藏`;
-  window.setTimeout(() => (cart.toast = ''), 2000);
+  cart.notify(`${p.name} 已移出收藏`);
 }
 
-function addAll() {
-  visible.value.forEach((p) => cart.add(p));
+async function addAll() {
+  for (const p of visible.value) {
+    const ok = await cart.add(p.skuId);
+    if (ok) cart.notify(`${p.name} 已加入购物车`);
+  }
 }
 
 function reset() {

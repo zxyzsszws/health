@@ -95,6 +95,20 @@ export interface LevelVO {
   gap: number | null;
 }
 
+/**
+ * 订单计数（API接口文档.md §5.4 #6 的 `OrderCountVO`，由 `member-stats` 透传）。
+ *
+ * 与 `OrderStatusCountVO`（§4.2.9，订单页 tab 角标）**字段名与集合都不同**：这里用 `total`、
+ * 且不含 `closed`——个人中心只关心「有几单待办」。两者不要互相复用。
+ */
+export interface OrderCount {
+  total: number;
+  pendingPay: number;
+  pendingShip: number;
+  pendingRecv: number;
+  completed: number;
+}
+
 export interface MemberStats {
   points: number;
   growthValue: number;
@@ -104,6 +118,8 @@ export interface MemberStats {
   levels: LevelVO[];
   /** v1.5 恒 0（8205 未开通） */
   checkinDays: number;
+  /** shop 不可用时为 null（§7 降级），前端按 0 显示 */
+  orderCount: OrderCount | null;
 }
 
 export interface UserSession {

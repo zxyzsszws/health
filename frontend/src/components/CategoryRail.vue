@@ -1,16 +1,49 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
-import { categories } from '@/api/shop';
+import { allCategories, cachedCategories } from '@/api/catalog';
+import type { CategoryNodeVO } from '@/types/shop-api';
 
+/**
+ * 分类侧栏（API接口文档.md §4.2.4）。分类 id/名称全部来自 `GET /product-category/tree`，
+ * 跳转带的是**分类 id**而不是名字——列表页的筛选是服务端 `categoryId`。
+ *
+ * 服务端 icon 只有一级有值且是 `tea-hot/leaf/flame/activity` 这类语义名，Icon 组件不认识
+ * 的会回落到默认图标，这里做一次映射，避免整列变成同一个方块。
+ */
 const router = useRouter();
 const openId = ref<string | null>(null);
+const nodes = ref<CategoryNodeVO[]>(cachedCategories());
 
-function go(cat: string, sub?: string) {
-  openId.value = null;
-  router.push({ path: '/shop/list', query: sub ? { cat, sub } : { cat } });
+const ICONS: Record<string, string> = {
+  'tea-hot': 'tea-hot',
+  leaf: 'leaf',
+  flame: 'flame',
+  activity: 'activity',
+};
+
+function iconOf(node: CategoryNodeVO): string {
+  return (node.icon && ICONS[node.icon]) || 'grid';
 }
+
+/** 只展示一级分类；「其他」是兜底分类，放在侧栏会显得莫名其妙，这里跳过。 */
+const roots = ref<CategoryNodeVO[]>([]);
+
+function go(catId: string, subId?: string) {
+  openId.value = null;
+  router.push({ path: '/shop/list', query: subId ? { cat: catId, sub: subId } : { cat: catId } });
+}
+
+onMounted(async () => {
+  try {
+    const list = await allCategories();
+    nodes.value = list;
+    roots.value = list.filter((n) => n.level === 1 && n.name !== '其他');
+  } catch {
+    // 分类拉取失败不阻塞首页：侧栏留空，Banner 与楼层照常
+  }
+});
 </script>
 
 <template>
@@ -21,25 +54,25 @@ function go(cat: string, sub?: string) {
     </div>
     <ul class="rail-list">
       <li
-        v-for="c in categories"
+        v-for="c in roots"
         :key="c.id"
         :class="{ open: openId === c.id }"
         @mouseenter="openId = c.id"
       >
-        <button type="button" class="rail-row" @click="go(c.name)">
-          <Icon :name="c.icon" :size="16" />
+        <button type="button" class="rail-row" @click="go(c.id)">
+          <Icon :name="iconOf(c)" :size="16" />
           <span>{{ c.name }}</span>
           <Icon name="caret-right" :size="12" class="caret" />
         </button>
 
         <Transition name="fly">
           <div v-if="openId === c.id" class="flyout">
-            <p class="flyout-lead">{{ c.name.split(' · ')[0] }} 下常见需求</p>
+            <p class="flyout-lead">{{ c.name }} 下常见需求</p>
             <ul class="flyout-grid">
-              <li v-for="child in c.children" :key="child.name">
-                <button type="button" @click="go(c.name, child.name)">
+              <li v-for="child in c.children ?? []" :key="child.id">
+                <button type="button" @click="go(c.id, child.id)">
                   <span>{{ child.name }}</span>
-                  <em v-if="child.hot">热</em>
+                  <em v-if="child.isHot">热</em>
                 </button>
               </li>
             </ul>

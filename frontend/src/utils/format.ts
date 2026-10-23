@@ -1,5 +1,8 @@
-export function yuan(value: number): string {
-  const [int, dec] = value.toFixed(2).split('.');
+/** 金额展示：入参可能是 `undefined`（字段尚未加载），一律回落成 `0.00` 的写法。 */
+export function yuan(value: number | string | null | undefined): string {
+  const n = typeof value === 'number' ? value : Number(value ?? 0);
+  if (!Number.isFinite(n)) return '0';
+  const [int, dec] = n.toFixed(2).split('.');
   const trimmed = dec === '00' ? int : `${int}.${dec}`;
   return trimmed.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
@@ -10,4 +13,11 @@ export function compactCount(value: number): string {
 
 export function maskPhone(phone: string): string {
   return `${phone.slice(0, 3)}****${phone.slice(-4)}`;
+}
+
+/** 服务端金额是字符串（§1.4 `BigDecimal → toPlainString`），参与运算前统一转数字。 */
+export function num(value: string | number | null | undefined): number {
+  if (value === null || value === undefined || value === '') return 0;
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : 0;
 }

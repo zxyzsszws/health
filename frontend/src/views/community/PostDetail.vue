@@ -4,8 +4,7 @@ import { useRoute } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
 import { commentsFor, communityGuide, expertAnswers, topics, type Comment } from '@/api/community';
-import { findListing, findProduct } from '@/api/shop';
-import type { Product } from '@/types/shop';
+import { useCards } from '@/composables/useCards';
 import { useCommunityStore } from '@/stores/community';
 import { useReveal } from '@/composables/useReveal';
 import { compactCount } from '@/utils/format';
@@ -21,17 +20,9 @@ const crumbTitle = computed(() => {
   return t.length > 20 ? `${t.slice(0, 20)}…` : t;
 });
 
-/* related 里含长尾 SKU，主推列表取不到时回退到全部 listing */
-function toProduct(pid: string): Product | undefined {
-  try {
-    return findProduct(pid);
-  } catch {
-    return findListing(pid);
-  }
-}
-const relatedProducts = computed(() =>
-  (post.value?.related ?? []).map(toProduct).filter((p): p is Product => Boolean(p)).slice(0, 2)
-);
+/* 帖子里的 related 存的是商品编码（= mock 商品 id），解析成后端真实卡片 */
+const relatedIds = computed<string[]>(() => post.value?.related ?? []);
+const { cards: relatedProducts } = useCards(relatedIds);
 const sameTopic = computed(() =>
   store.allPosts.filter((p) => p.topic === post.value?.topic && p.id !== post.value?.id).slice(0, 2)
 );
@@ -245,7 +236,7 @@ const isNum = (v: string) => /^[\d.,]+$/.test(v.trim());
 
         <section v-if="relatedProducts.length" class="card block reveal">
           <header class="block-head"><h2>文中提到的商品</h2><RouterLink class="more" to="/shop/list">去商城</RouterLink></header>
-          <div class="rel"><ProductCard v-for="p in relatedProducts" :key="p.id" :product="p" wide /></div>
+          <div class="rel"><ProductCard v-for="p in relatedProducts.slice(0, 2)" :key="p.id" :product="p" wide /></div>
           <p class="note">作者自述，不构成推荐依据。</p>
         </section>
 

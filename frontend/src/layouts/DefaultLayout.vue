@@ -4,11 +4,13 @@ import { useRoute, useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import BrandLogo from '@/components/BrandLogo.vue';
 import { useCartStore } from '@/stores/cart';
+import { useConfigStore } from '@/stores/config';
 import { useUserStore } from '@/stores/user';
 
 const route = useRoute();
 const router = useRouter();
 const cart = useCartStore();
+const config = useConfigStore();
 const user = useUserStore();
 
 const hotWords = ['陈皮普洱', '电子血压计', '艾草足浴包', '灵芝孢子粉', '体脂秤'];
@@ -32,6 +34,14 @@ const navs = [
 
 const activeNav = computed(() => (route.meta.nav as string) || 'shop');
 
+/**
+ * 页脚包邮文案的唯一来源是 `SYS_CONFIG.freeShippingThreshold`（§8.2，前端不得写死 199）。
+ * 配置还没回来时不编一个数字，退成「满额包邮」——宁可文案模糊，也不要显示一个错的金额。
+ */
+const freeShippingText = computed(() =>
+  config.loaded ? `满 ${config.freeShippingThreshold} 元包邮` : '满额包邮'
+);
+
 function submitSearch(word?: string) {
   keyword.value = word ?? keyword.value;
   suggestOpen.value = false;
@@ -45,6 +55,8 @@ function closeMobile() {
 watch(() => route.fullPath, closeMobile);
 
 onMounted(() => {
+  // SYS_CONFIG 全站可见（页脚包邮文案、购物车门槛），进站先拉一次
+  void config.ensureLoaded();
   if (!sentinel.value) return;
   observer = new IntersectionObserver(([entry]) => (navStuck.value = !entry.isIntersecting), {
     threshold: 0,
@@ -185,7 +197,7 @@ onBeforeUnmount(() => observer?.disconnect());
       <div class="container">
         <ul class="assure">
           <li><Icon name="shield-check" :size="20" /><span><strong>正品溯源</strong>批次检验报告随单</span></li>
-          <li><Icon name="truck" :size="20" /><span><strong>满 199 包邮</strong>自营仓 24 小时发出</span></li>
+          <li><Icon name="truck" :size="20" /><span><strong>{{ freeShippingText }}</strong>自营仓 24 小时发出</span></li>
           <li><Icon name="arrows-clockwise" :size="20" /><span><strong>7 天无理由</strong>拆封可退</span></li>
           <li><Icon name="first-aid" :size="20" /><span><strong>健康数据加密</strong>不用于广告画像</span></li>
         </ul>

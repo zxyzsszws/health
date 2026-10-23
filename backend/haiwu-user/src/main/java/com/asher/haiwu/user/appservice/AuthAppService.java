@@ -8,15 +8,17 @@ import com.asher.haiwu.user.dto.RefreshRequest;
 import com.asher.haiwu.user.dto.VerificationCodeRequest;
 import com.asher.haiwu.user.entity.User;
 import com.asher.haiwu.user.entity.UserToken;
-import com.asher.haiwu.user.entity.VerificationCode;
 import com.asher.haiwu.user.security.JwtTokenIssuer;
 import com.asher.haiwu.user.security.RefreshTokenCodec;
 import com.asher.haiwu.user.service.RoleQueryService;
 import com.asher.haiwu.user.service.UserService;
 import com.asher.haiwu.user.service.UserTokenService;
-import com.asher.haiwu.user.service.VerificationCodeService;
 import com.asher.haiwu.user.support.DisplaySupport;
 import com.asher.haiwu.user.support.VerificationCodeSender;
+import com.asher.haiwu.user.support.VerificationCodeStore;
+import com.asher.haiwu.user.support.VerificationCodeStore.SendResult;
+import com.asher.haiwu.user.support.VerificationCodeStore.SendStatus;
+import com.asher.haiwu.user.support.VerificationCodeStore.VerifyStatus;
 import com.asher.haiwu.user.vo.AuthUserVO;
 import com.asher.haiwu.user.vo.CaptchaSendVO;
 import com.asher.haiwu.user.vo.LoginResponseVO;
@@ -49,9 +51,6 @@ public class AuthAppService {
     /** v1.5 唯一开放的验证码场景（§2.5：其余四值保留取值但不开放接口）。 */
     public static final String SCENE_LOGIN = "login";
 
-    private static final String STATUS_SENT = "sent";
-    private static final String STATUS_VERIFIED = "verified";
-    private static final String STATUS_USED = "used";
     private static final int CODE_MAX_ATTEMPTS = 5;
     /** USER_TOKEN.device_info 列宽，超长截断（§2.6） */
     private static final int DEVICE_INFO_MAX = 255;
@@ -59,7 +58,7 @@ public class AuthAppService {
     private final HaiwuUserProperties properties;
     private final UserService userService;
     private final UserTokenService userTokenService;
-    private final VerificationCodeService verificationCodeService;
+    private final VerificationCodeStore codeStore;
     private final RoleQueryService roleQueryService;
     private final LevelAppService levelAppService;
     private final JwtTokenIssuer jwtTokenIssuer;
@@ -68,6 +67,13 @@ public class AuthAppService {
 
     // ---------------------------------------------------------------- 验证码
 
+    /**
+     * 发码（§2.5）。
+     *
+     * <p>三条频控（同 (target, scene) 60 秒、同 IP 每小时、同 target 每日）与写码在
+     * {@link VerificationCodeStore#send} 里由一段 Lua 原子完成：判定全部在写入之前，
+     * 被拒的请求不消耗任何配额——与原来「被拒就不落行」等价。
+     */
     public CaptchaSendVO sendVerificationCode(VerificationCodeRequest request, String clientIp) {
         String scene = request.getScene() == null ? "" : request.getScene().trim();
         if (!SCENE_LOGIN.equals(scene)) {
@@ -77,38 +83,22 @@ public class AuthAppService {
         Duration ttl = properties.getCaptcha().getTtl();
         long intervalSeconds = properties.getCaptcha().getTargetInterval().toSeconds();
 
-        VerificationCode latest = latestCode(request.getTarget(), scene);
-        if (latest != null) {
-            long elapsed = Duration.between(latest.getCreatedAt(), LocalDateTime.now()).getSeconds();
-            if (elapsed < intervalSeconds) {
-                throw new BizException(ErrorCode.CAPTCHA_TOO_FREQUENT,
-                    ErrorCode.CAPTCHA_TOO_FREQUENT.getMessage(),
-                    // 秒数不是主键/外键，用 int 避免被 §1.4 的 Long→string 序列化器转成字符串
-                    Map.of("retryAfterSeconds", (int) Math.max(1, intervalSeconds - elapsed)));
-            }
-        }
-        int ipLimit = properties.getCaptcha().getIpHourLimit();
-        Long ipCount = verificationCodeService.count(Wrappers.<VerificationCode>lambdaQuery()
-            .eq(VerificationCode::getSendIp, clientIp)
-            .ge(VerificationCode::getCreatedAt, LocalDateTime.now().minusHours(1)));
-        if (ipCount != null && ipCount >= ipLimit) {
-            throw new BizException(ErrorCode.CAPTCHA_TOO_FREQUENT,
-                ErrorCode.CAPTCHA_TOO_FREQUENT.getMessage(), Map.of("retryAfterSeconds", 3600));
-        }
-
         String code = String.format("%06d", ThreadLocalRandom.current().nextInt(1_000_000));
-        VerificationCode entity = new VerificationCode();
-        entity.setTarget(request.getTarget());
-        entity.setScene(scene);
-        entity.setCodeHash(RefreshTokenCodec.codeHash(code));
-        // §2.5：code_text 仅 dev/test 写入，生产必须 NULL；任何环境都不经接口下发
-        entity.setCodeText(codeSender.storeCodeText() ? code : null);
-        entity.setStatus(STATUS_SENT);
-        entity.setAttempts(0);
-        entity.setMaxAttempts(CODE_MAX_ATTEMPTS);
-        entity.setSendIp(clientIp);
-        entity.setExpiresAt(LocalDateTime.now().plus(ttl));
-        verificationCodeService.save(entity);
+        SendResult result = codeStore.send(
+            request.getTarget(), scene, clientIp, RefreshTokenCodec.codeHash(code),
+            ttl, intervalSeconds,
+            properties.getCaptcha().getIpHourLimit(), properties.getCaptcha().getTargetDayLimit());
+        if (!result.ok()) {
+            // retryAfterSeconds 是秒数，用 int 避免被 §1.4 的 Long→string 序列化器转成字符串
+            int retryAfter = switch (result.status()) {
+                case COOLING, DAY_LIMIT -> result.retryAfterSeconds();
+                // IP 是滚动窗，没有确定的复位点，沿用原来的固定 3600
+                case IP_LIMIT -> 3600;
+                default -> 1;
+            };
+            throw new BizException(ErrorCode.CAPTCHA_TOO_FREQUENT,
+                ErrorCode.CAPTCHA_TOO_FREQUENT.getMessage(), Map.of("retryAfterSeconds", retryAfter));
+        }
         codeSender.send(request.getTarget(), scene, code);
         return new CaptchaSendVO(Math.toIntExact(ttl.toSeconds()), Math.toIntExact(intervalSeconds));
     }
@@ -117,10 +107,7 @@ public class AuthAppService {
 
     @Transactional(rollbackFor = Exception.class)
     public LoginResponseVO login(LoginRequest request, String clientIp) {
-        VerificationCode code = consumeCode(request.getPhone(), SCENE_LOGIN, request.getCode());
-        code.setStatus(STATUS_USED);
-        code.setVerifiedAt(LocalDateTime.now());
-        verificationCodeService.updateById(code);
+        consumeCode(request.getPhone(), SCENE_LOGIN, request.getCode());
 
         Account account = ensureAccount(request.getPhone());
         User user = account.user();
@@ -252,43 +239,23 @@ public class AuthAppService {
     // ---------------------------------------------------------------- 校验与签发
 
     /**
-     * 验证码比对：无记录/错码 {@code 1002}、过期 {@code 1001}、超次 {@code 1003}。
+     * 验证码比对：无码/已用/已作废 {@code 1001}、错码 {@code 1002}、跨过上限 {@code 1003}。
      *
-     * <p>{@code attempts} 只在比对失败时自增，命中上限即把该条置 {@code expired}
-     * （§2.5「超限作废该条并需重新发送」）。
+     * <p>「读 + 比对 + 计数 + 删除」在 {@link VerificationCodeStore#verify} 的一段 Lua 里原子完成：
+     * 命中即删键（单次消费），错码自增 {@code attempts}，达上限删键（§2.5「超限作废该条并需重新发送」）。
+     * 原子性不靠多次命令拼——拆开执行会留出并发猜码的窗口。
      */
-    private VerificationCode consumeCode(String target, String scene, String code) {
-        VerificationCode latest = latestCode(target, scene);
-        if (latest == null) {
-            throw new BizException(ErrorCode.CAPTCHA_MISMATCH);
+    private void consumeCode(String target, String scene, String code) {
+        VerifyStatus status = codeStore.verify(
+            target, scene, RefreshTokenCodec.codeHash(code), CODE_MAX_ATTEMPTS);
+        switch (status) {
+            case OK -> {
+                // 键已在脚本内删除，这里无事可做
+            }
+            case MISMATCH -> throw new BizException(ErrorCode.CAPTCHA_MISMATCH);
+            case EXCEEDED -> throw new BizException(ErrorCode.CAPTCHA_ATTEMPTS_EXCEEDED);
+            default -> throw new BizException(ErrorCode.CAPTCHA_EXPIRED);
         }
-        if (!STATUS_SENT.equals(latest.getStatus())
-            || latest.getExpiresAt().isBefore(LocalDateTime.now())) {
-            authGuardAppService.markExpired(latest);
-            throw new BizException(ErrorCode.CAPTCHA_EXPIRED);
-        }
-        if (nullToZero(latest.getAttempts()) >= nullToZero(latest.getMaxAttempts())) {
-            authGuardAppService.markExpired(latest);
-            throw new BizException(ErrorCode.CAPTCHA_ATTEMPTS_EXCEEDED);
-        }
-        if (!RefreshTokenCodec.codeHash(code).equals(latest.getCodeHash())) {
-            // 独立事务自增：本方法随后抛异常，计数若跟着回滚就永远停在 0，可以无限次猜码
-            int attempts = authGuardAppService.recordFailedAttempt(latest);
-            throw new BizException(attempts >= nullToZero(latest.getMaxAttempts())
-                ? ErrorCode.CAPTCHA_ATTEMPTS_EXCEEDED
-                : ErrorCode.CAPTCHA_MISMATCH);
-        }
-        latest.setStatus(STATUS_VERIFIED);
-        return latest;
-    }
-
-    /** 最近一条：{@code idx_target_scene_time} 覆盖，按 id 倒序取一条（同 target+scene 只有最新一条可用）。 */
-    private VerificationCode latestCode(String target, String scene) {
-        return verificationCodeService.getOne(Wrappers.<VerificationCode>lambdaQuery()
-            .eq(VerificationCode::getTarget, target)
-            .eq(VerificationCode::getScene, scene)
-            .orderByDesc(VerificationCode::getId)
-            .last("limit 1"), false);
     }
 
     /** 落库的是摘要，返回的是明文——两者绝不共用一个字段，避免明文被当成 hash 回写。 */

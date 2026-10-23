@@ -6,8 +6,8 @@ import BaseChart from '@/components/Charts/BaseChart.vue';
 import ProductCard from '@/components/ProductCard.vue';
 import { captureSteps, history, latestAnalysis } from '@/api/ai';
 import { carePlan } from '@/api/health';
-import { constitutionKits, findListing } from '@/api/shop';
-import type { Product } from '@/types/shop';
+import { constitutionKits } from '@/api/shop';
+import { useCards } from '@/composables/useCards';
 import { useCartStore } from '@/stores/cart';
 import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
@@ -135,12 +135,14 @@ const kit = computed(() => {
   const want = s.includes('气虚') ? 'k1' : s.includes('痰湿') ? 'k2' : 'k1';
   return constitutionKits.find((k) => k.id === want) ?? constitutionKits[0];
 });
-const kitProducts = computed(() =>
-  kit.value.products.map((p) => findListing(p)).filter((p): p is Product => Boolean(p))
-);
+const kitIds = computed(() => kit.value.products);
+const { cards: kitProducts } = useCards(kitIds);
 
-function addAll() {
-  kitProducts.value.forEach((p) => cart.add(p));
+async function addAll() {
+  for (const p of kitProducts.value) {
+    const ok = await cart.add(p.skuId);
+    if (ok) cart.notify(`${p.name} 已加入购物车`);
+  }
 }
 
 const causes = [

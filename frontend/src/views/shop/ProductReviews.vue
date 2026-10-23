@@ -1,108 +1,63 @@
 <script setup lang="ts">
+/**
+ * 全部评价（§4.2.3）。
+ *
+ * v1.5 **没有评价表**（§7 #3）：后端 `reviewTags` 仍下发（seed 里的标签与计数），但
+ * 评价正文接口恒返回 `8208 评价功能未开通`。所以本页只保留「商品 + 好评率 + 标签」这三块
+ * 真实数据，评价列表整块降级成空态，**不再有任何演示评价正文**——§8.2 要求删掉假的
+ * `reviewCount = round(sold * 0.12)` 与伪造的评论条目。
+ */
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import Icon from '@/components/Icon.vue';
-import { productDetail, reviewsFor } from '@/api/shop';
-import type { Review } from '@/types/shop';
+import { productDetail } from '@/api/shop-api';
+import { imageFor } from '@/api/shop-assets';
+import { errorMessage } from '@/api/http';
 import { useReveal } from '@/composables/useReveal';
-import { yuan } from '@/utils/format';
+import { num, yuan } from '@/utils/format';
+import type { ProductDetailVO, ReviewTagVO } from '@/types/shop-api';
 
 const route = useRoute();
 const id = computed(() => String(route.params.id ?? ''));
-const detail = computed(() => productDetail(id.value));
-const sample = computed<Review[]>(() => (detail.value ? reviewsFor(id.value) : []));
+
+const detail = ref<ProductDetailVO | null>(null);
+const loading = ref(true);
+const error = ref('');
+
+async function load() {
+  loading.value = true;
+  error.value = '';
+  detail.value = null;
+  try {
+    detail.value = await productDetail(id.value);
+  } catch (e) {
+    error.value = errorMessage(e);
+  } finally {
+    loading.value = false;
+  }
+}
+
+watch(id, () => void load(), { immediate: true });
 
 useReveal();
 
-/* ---------- 星级分布 ---------- */
-const dist = computed(() =>
-  [5, 4, 3, 2, 1].map((star) => ({
-    star,
-    count: sample.value.filter((r) => r.rating === star).length,
-  }))
+const image = computed(() =>
+  detail.value ? imageFor(detail.value.skuCode, detail.value.imageAlt) : ''
 );
-const distTotal = computed(() => Math.max(1, sample.value.length));
 
-function share(count: number) {
-  return Math.round((count / distTotal.value) * 100);
-}
-
-/* ---------- 筛选与排序 ---------- */
-type SortKey = 'default' | 'newest' | 'likes';
-
+/* ---------- 标签（真实数据；`sentiment` 已改为 positive/neutral/negative） ---------- */
 const activeTag = ref('');
-const onlyMedia = ref(false);
-const sort = ref<SortKey>('default');
-const visibleSize = ref(6);
+const tags = computed<ReviewTagVO[]>(() => detail.value?.reviewTags ?? []);
+const activeSentiment = computed(
+  () => tags.value.find((t) => t.name === activeTag.value)?.sentiment ?? null
+);
 
-const sorts: { key: SortKey; label: string }[] = [
-  { key: 'default', label: '默认' },
-  { key: 'newest', label: '最新' },
-  { key: 'likes', label: '点赞多' },
-];
-
-const likedIds = ref<string[]>([]);
-
-function likeCount(r: Review) {
-  return (r.likes ?? 0) + (likedIds.value.includes(r.id) ? 1 : 0);
+function toggleTag(name: string) {
+  activeTag.value = activeTag.value === name ? '' : name;
 }
-
-function toggleLike(r: Review) {
-  likedIds.value = likedIds.value.includes(r.id)
-    ? likedIds.value.filter((x) => x !== r.id)
-    : [...likedIds.value, r.id];
-}
-
-/** 演示数据只有 4 至 6 条，按轮次复制成更长的列表好演示分页 */
-const pool = computed<Review[]>(() => {
-  const src = sample.value;
-  if (!src.length) return [];
-  const out: Review[] = [];
-  for (let round = 0; out.length < 18; round += 1) {
-    src.forEach((r, i) => {
-      out.push({
-        ...r,
-        id: round === 0 ? r.id : `${r.id}-x${round}`,
-        likes: (r.likes ?? 0) + (round === 0 ? 0 : ((round * 6 + i * 3) % 14)),
-      });
-    });
-  }
-  return out;
-});
-
-const filtered = computed(() => {
-  let list = pool.value;
-  const tag = detail.value?.reviewTags.find((t) => t.name === activeTag.value);
-  if (tag) {
-    list = list.filter((r) => (tag.sentiment === 'neg' ? r.rating <= 3 : r.rating >= 4));
-  }
-  if (onlyMedia.value) list = list.filter((r) => (r.media?.length ?? 0) > 0);
-  if (sort.value === 'newest') list = [...list].sort((a, b) => b.date.localeCompare(a.date));
-  if (sort.value === 'likes') list = [...list].sort((a, b) => likeCount(b) - likeCount(a));
-  return list;
-});
-
-const visible = computed(() => filtered.value.slice(0, visibleSize.value));
-const ended = computed(() => visibleSize.value >= filtered.value.length);
-
-function loadMore() {
-  visibleSize.value = Math.min(visibleSize.value + 2, filtered.value.length);
-}
-
-function resetFilters() {
-  activeTag.value = '';
-  onlyMedia.value = false;
-  sort.value = 'default';
-  visibleSize.value = 6;
-}
-
-watch([activeTag, onlyMedia, sort], () => {
-  visibleSize.value = 6;
-});
 
 watch(id, () => {
-  likedIds.value = [];
-  resetFilters();
+  activeTag.value = '';
 });
 </script>
 
@@ -111,7 +66,9 @@ watch(id, () => {
     <nav v-if="detail" class="crumbs" aria-label="面包屑">
       <RouterLink to="/shop">商城首页</RouterLink>
       <Icon name="caret-right" :size="12" />
-      <RouterLink :to="`/shop/list?cat=${detail.category}`">{{ detail.category }}</RouterLink>
+      <RouterLink :to="`/shop/list?q=${encodeURIComponent(detail.categoryName)}`">
+        {{ detail.categoryName }}
+      </RouterLink>
       <Icon name="caret-right" :size="12" />
       <RouterLink :to="`/shop/product/${id}`" class="crumb-now" :title="detail.name">
         {{ detail.name }}
@@ -120,157 +77,77 @@ watch(id, () => {
       <span>全部评价</span>
     </nav>
 
-    <div v-if="!detail" class="empty rv-empty">
+    <div v-if="error" class="empty rv-empty">
       <Icon name="warning-circle" :size="30" />
       <strong>商品不存在或已下架</strong>
-      <span>找不到这个商品的评价数据。</span>
+      <span>{{ error }}</span>
       <RouterLink to="/shop/list" class="btn primary sm">去全部商品</RouterLink>
     </div>
 
-    <template v-else>
-      <!-- 头部：商品 + 好评率 + 星级分布 -->
+    <div v-else-if="loading" class="empty rv-empty" aria-busy="true">
+      <Icon name="arrows-clockwise" :size="26" />
+      <span>正在加载商品…</span>
+    </div>
+
+    <template v-else-if="detail">
+      <!-- 头部：商品 + 好评率 + 评价规模 -->
       <section class="rv-head card reveal">
         <RouterLink :to="`/shop/product/${id}`" class="rh-prod">
-          <img :src="detail.image" :alt="detail.imageAlt" />
+          <img :src="image" :alt="detail.imageAlt || detail.name" />
           <span class="rh-txt">
             <strong>{{ detail.name }}</strong>
             <em class="price num"><i class="sym">¥</i>{{ yuan(detail.price) }}</em>
-            <i>已售 {{ detail.sold }} · 回到商品页看规格</i>
+            <i>已售 {{ detail.soldCount }} · 回到商品页看规格</i>
           </span>
         </RouterLink>
 
         <div class="rh-rate">
-          <p class="rhr-num num">{{ detail.positiveRate }}<i>%</i></p>
+          <p class="rhr-num num">{{ num(detail.positiveRate).toFixed(1) }}<i>%</i></p>
           <p class="rhr-label">好评率</p>
           <p class="rhr-count">共 <b class="num">{{ detail.reviewCount }}</b> 条评价</p>
         </div>
 
-        <ul class="rh-dist">
-          <li v-for="d in dist" :key="d.star" class="dist-row">
-            <span class="ds-label">
-              <Icon name="star" :size="11" :weight="d.star >= 4 ? 'fill' : 'regular'" />
-              <b class="num">{{ d.star }}</b>
-            </span>
-            <span class="ds-bar"><i :style="{ width: `${share(d.count)}%` }"></i></span>
-            <span class="ds-num num">{{ d.count }}</span>
-          </li>
-          <li class="ds-foot">按最近 {{ sample.length }} 条评分明细统计</li>
-        </ul>
+        <div class="rh-note">
+          <p>评分 <b class="num">{{ num(detail.rating).toFixed(1) }}</b> / 5.0</p>
+          <p class="rn-line">星级分布与评价正文本期未开通（8208），只展示后端下发的汇总指标。</p>
+        </div>
       </section>
 
-      <!-- 筛选条 -->
-      <section class="rv-filters reveal">
+      <!-- 标签（真实数据） -->
+      <section v-if="tags.length" class="rv-filters reveal">
         <div class="rf-tags">
           <button
-            v-for="t in detail.reviewTags"
+            v-for="t in tags"
             :key="t.name"
             type="button"
             class="rf-tag"
-            :class="{ neg: t.sentiment === 'neg', on: activeTag === t.name }"
+            :class="{ neg: t.sentiment === 'negative', on: activeTag === t.name }"
             :aria-pressed="activeTag === t.name"
-            @click="activeTag = activeTag === t.name ? '' : t.name"
+            @click="toggleTag(t.name)"
           >
             {{ t.name }} <span class="num">{{ t.count }}</span>
           </button>
         </div>
+      </section>
 
-        <div class="rf-right">
-          <button
-            type="button"
-            class="rf-toggle"
-            :class="{ on: onlyMedia }"
-            :aria-pressed="onlyMedia"
-            @click="onlyMedia = !onlyMedia"
-          >
-            <Icon name="image" :size="14" />
-            <span>只看有图</span>
-          </button>
-
-          <div class="rf-sorts" role="group" aria-label="评价排序">
-            <button
-              v-for="s in sorts"
-              :key="s.key"
-              type="button"
-              :class="{ on: sort === s.key }"
-              @click="sort = s.key"
-            >
-              {{ s.label }}
+      <!-- 评价列表：整块降级 -->
+      <section class="rv-list reveal">
+        <div class="empty rv-empty">
+          <Icon name="chats-circle" :size="28" />
+          <strong>评价正文本期未开通</strong>
+          <span>
+            v1.5 没有评价表（§7 #3），后端返回 8208。上面的标签与好评率是后端下发的真实汇总数据。
+            <template v-if="activeTag">
+              已选标签「{{ activeTag }}」（{{ activeSentiment === 'negative' ? '负面' : '正面' }}）。
+            </template>
+          </span>
+          <div class="re-acts">
+            <RouterLink :to="`/shop/product/${id}`" class="btn primary sm">回商品页</RouterLink>
+            <button v-if="activeTag" class="btn ghost sm" type="button" @click="activeTag = ''">
+              清空标签
             </button>
           </div>
         </div>
-      </section>
-
-      <!-- 评价列表 -->
-      <section class="rv-list reveal">
-        <p class="rv-count">
-          当前条件命中 <b class="num">{{ filtered.length }}</b> 条
-          <span v-if="activeTag">· 标签「{{ activeTag }}」</span>
-        </p>
-
-        <ul v-if="visible.length" class="rlist">
-          <li v-for="r in visible" :key="r.id" class="ritem">
-            <header class="ri-head">
-              <span class="ri-avatar">{{ r.author.initials }}</span>
-              <span class="ri-who">
-                <strong>{{ r.author.name }}</strong>
-                <em>
-                  <span class="ri-chip">{{ r.author.tag }}</span>
-                  <span class="num">{{ r.date }}</span>
-                </em>
-              </span>
-              <span class="ri-stars" :aria-label="`${r.rating} 分`">
-                <Icon
-                  v-for="n in 5"
-                  :key="n"
-                  name="star"
-                  :size="12"
-                  :weight="n <= r.rating ? 'fill' : 'regular'"
-                  :class="{ dim: n > r.rating }"
-                />
-              </span>
-            </header>
-
-            <p class="ri-specs">已选规格：{{ r.specs }}</p>
-            <p class="ri-body">{{ r.content }}</p>
-
-            <ul v-if="r.media?.length" class="ri-media">
-              <li v-for="(m, i) in r.media" :key="`${r.id}-m-${i}`">
-                <img :src="m.src" :alt="m.alt" loading="lazy" />
-              </li>
-            </ul>
-
-            <div class="ri-foot">
-              <button
-                type="button"
-                class="ri-like"
-                :class="{ on: likedIds.includes(r.id) }"
-                :aria-pressed="likedIds.includes(r.id)"
-                @click="toggleLike(r)"
-              >
-                <Icon name="heartbeat" :size="14" />
-                <span class="num">{{ likeCount(r) }}</span>
-                <span>有用</span>
-              </button>
-              <RouterLink :to="`/shop/product/${id}`" class="ri-back">看商品</RouterLink>
-            </div>
-
-            <p v-if="r.reply" class="ri-reply">
-              <strong>商家回复：</strong>{{ r.reply }}
-            </p>
-          </li>
-        </ul>
-
-        <div v-else class="empty rv-empty">
-          <Icon name="magnifying-glass" :size="28" />
-          <strong>没有符合条件的评价</strong>
-          <span>换个标签，或者把「只看有图」关掉看看。</span>
-          <button class="btn primary sm" type="button" @click="resetFilters">清空筛选</button>
-        </div>
-
-        <p v-if="filtered.length" class="rv-foot">
-          <button v-if="!ended" class="btn ghost" type="button" @click="loadMore">加载更多</button>
-          <span v-else>没有更多评价了</span>
-        </p>
       </section>
     </template>
   </div>
@@ -402,64 +279,26 @@ watch(id, () => {
   }
 }
 
-.rh-dist {
+.rh-note {
   display: grid;
-  gap: 6px;
-}
-
-.dist-row {
-  display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) 34px;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-}
-
-.ds-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--ink-3);
-
-  :deep(svg) {
-    color: var(--brand);
-  }
+  gap: 4px;
+  padding-inline: 4px;
+  color: var(--ink-2);
+  font-size: 12.5px;
 
   b {
-    color: var(--ink-2);
-    font-weight: 600;
+    color: var(--ink);
+    font-weight: 700;
+  }
+
+  .rn-line {
+    color: var(--ink-3);
+    font-size: 11.5px;
+    line-height: 1.6;
   }
 }
 
-.ds-bar {
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-3);
-  overflow: hidden;
-
-  i {
-    display: block;
-    height: 100%;
-    min-width: 2px;
-    border-radius: inherit;
-    background: var(--brand);
-    transition: width 0.45s var(--ease);
-  }
-}
-
-.ds-num {
-  text-align: right;
-  color: var(--ink-2);
-}
-
-.ds-foot {
-  margin-top: 2px;
-  color: var(--ink-3);
-  font-size: 11px;
-  text-align: right;
-}
-
-/* ---------- filters ---------- */
+/* ---------- filters（标签来自后端 `reviewTags`，不做本地筛选） ---------- */
 .rv-filters {
   display: flex;
   align-items: center;
@@ -476,8 +315,7 @@ watch(id, () => {
   gap: 7px;
 }
 
-.rf-tag,
-.rf-toggle {
+.rf-tag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -521,241 +359,20 @@ watch(id, () => {
   }
 }
 
-.rf-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.rf-toggle {
-  :deep(svg) {
-    color: currentColor;
-  }
-}
-
-.rf-sorts {
-  display: flex;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-
-  button {
-    padding: 4px 14px;
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: none;
-    color: var(--ink-2);
-    font-size: 12.5px;
-    white-space: nowrap;
-    cursor: pointer;
-
-    &:hover {
-      color: var(--brand);
-    }
-
-    &.on {
-      background: var(--brand);
-      color: var(--on-brand);
-      font-weight: 600;
-    }
-  }
-}
-
-/* ---------- list ---------- */
-.rv-count {
-  margin-bottom: 12px;
-  color: var(--ink-3);
-  font-size: 12.5px;
-
-  b {
-    color: var(--ink);
-  }
-}
-
-.rlist {
-  display: grid;
-  gap: 12px;
-}
-
-.ritem {
-  display: grid;
-  gap: 9px;
-  padding: 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-}
-
-.ri-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.ri-avatar {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-pill);
-  background: var(--brand-tint);
-  border: 1px solid var(--brand-line);
-  color: var(--brand);
-  font-size: 13.5px;
-  font-weight: 700;
-}
-
-.ri-who {
-  display: grid;
-  gap: 2px;
-  flex: 1;
-  min-width: 0;
-
-  strong {
-    font-size: 13.5px;
-  }
-
-  em {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-style: normal;
-    color: var(--ink-3);
-    font-size: 11.5px;
-  }
-}
-
-.ri-chip {
-  padding: 1px 7px;
-  border-radius: var(--radius-chip);
-  background: var(--surface-2);
-  color: var(--ink-2);
-  font-size: 11px;
-}
-
-.ri-stars {
-  display: inline-flex;
-  gap: 2px;
-
-  :deep(svg) {
-    color: var(--brand);
-
-    &.dim {
-      color: var(--line-2);
-    }
-  }
-}
-
-.ri-specs {
-  color: var(--ink-3);
-  font-size: 11.5px;
-}
-
-.ri-body {
-  font-size: 13.5px;
-  line-height: 1.8;
-  max-width: 84ch;
-}
-
-.ri-media {
+/* ---------- empty ---------- */
+.re-acts {
   display: flex;
   gap: 8px;
-
-  li {
-    width: 64px;
-    height: 64px;
-    overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--surface-3);
-  }
-
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
+  margin-top: 4px;
 }
 
-.ri-foot {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding-top: 4px;
-}
-
-.ri-like {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  color: var(--ink-2);
-  font-size: 12px;
-  cursor: pointer;
-
-  &:hover {
-    border-color: var(--brand-line);
-    color: var(--brand);
-  }
-
-  &.on {
-    border-color: var(--brand);
-    background: var(--brand-tint);
-    color: var(--brand);
-    font-weight: 600;
-  }
-}
-
-.ri-back {
-  color: var(--ink-3);
-  font-size: 12px;
-
-  &:hover {
-    color: var(--brand);
-  }
-}
-
-.ri-reply {
-  margin-left: 14px;
-  padding: 10px 13px;
-  border-left: 2px solid var(--brand);
-  background: var(--brand-tint);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  color: var(--ink-2);
-  font-size: 12.5px;
-  line-height: 1.7;
-
-  strong {
-    color: var(--brand);
-  }
-}
-
-.rv-foot {
-  display: grid;
-  place-items: center;
-  gap: 6px;
-  margin-top: 18px;
-  color: var(--ink-3);
-  font-size: 12.5px;
-
-  .btn {
-    min-width: 180px;
-  }
-}
-
-/* ---------- empty ---------- */
 .rv-empty {
   border: 1px dashed var(--line-2);
   border-radius: var(--radius-card);
   background: var(--surface);
 
   span {
-    max-width: 34ch;
+    max-width: 46ch;
   }
 }
 
@@ -765,7 +382,7 @@ watch(id, () => {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .rh-dist {
+  .rh-note {
     grid-column: span 2;
   }
 }
@@ -786,25 +403,16 @@ watch(id, () => {
     text-align: left;
   }
 
-  .rh-dist {
+  .rh-note {
     grid-column: auto;
   }
 
   .rv-filters {
     align-items: flex-start;
   }
-
-  .rf-right {
-    width: 100%;
-    justify-content: space-between;
-  }
 }
 
 @media (max-width: 480px) {
-  .ritem {
-    padding: 14px;
-  }
-
   .rh-prod {
     grid-template-columns: 74px minmax(0, 1fr);
 

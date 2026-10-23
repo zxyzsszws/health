@@ -1,5 +1,8 @@
 package com.asher.haiwu.user.appservice;
 
+import com.asher.haiwu.client.ShopClient;
+import com.asher.haiwu.client.dto.OrderCountVO;
+import com.asher.haiwu.common.api.ApiResponse;
 import com.asher.haiwu.common.api.ErrorCode;
 import com.asher.haiwu.common.exception.BizException;
 import com.asher.haiwu.user.dto.UserProfileUpdateRequest;
@@ -13,6 +16,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.time.LocalDate;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 个人中心资料与会员卡片（API接口文档.md §4.1.1 / §4.1.2 / §4.1.3）。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class UserAppService {
@@ -30,6 +35,7 @@ public class UserAppService {
 
     private final UserService userService;
     private final LevelAppService levelAppService;
+    private final ShopClient shopClient;
 
     /** §4.1.1：phone 是脱敏展示位；avatarFileId v1.5 恒 0（R12）。 */
     public UserProfileVO me(Long userId) {
@@ -98,6 +104,11 @@ public class UserAppService {
     /**
      * §4.1.3 会员卡片。{@code nextLevel} 在 GOLD 时为 null（前端不画进度目标）；
      * {@code checkinDays} 恒 0（8205，无签到表）。
+     *
+     * <p>{@code orderCount} 走 §5.4 #6 的 {@code user → shop} 只读边，**失败即降级**：
+     * 订单计数是首屏增强信息，shop 抖动时不能把整张会员卡片一起 500 掉（§7 降级表要求接口
+     * 不 404/500）。降级时字段为 null，前端按 0 显示，与原先「角标单独请求、失败退化成无」
+     * 的体验一致。
      */
     public MemberStatsVO memberStats(Long userId) {
         User user = requireUser(userId);
@@ -118,7 +129,30 @@ public class UserAppService {
             new LevelVO(LevelAppService.SILVER, levelAppService.levelName(LevelAppService.SILVER), levelAppService.levelNeed(LevelAppService.SILVER), null),
             new LevelVO(LevelAppService.GOLD, levelAppService.levelName(LevelAppService.GOLD), levelAppService.levelNeed(LevelAppService.GOLD), null)));
         vo.setCheckinDays(0);
+        vo.setOrderCount(orderCount(userId));
         return vo;
+    }
+
+    /**
+     * 调 shop 取订单计数，任何异常都吞掉返回 null。
+     *
+     * <p>只捕获 {@link RuntimeException}：Feign 的连不上/超时/解码失败都是 RuntimeException，
+     * 而这里也没有受检异常可抛。非零 {@code code}（业务失败）同样视为不可用——对个人中心而言
+     * 「拿不到计数」与「计数是 0」的表现相同，都不该阻塞首屏。
+     */
+    private OrderCountVO orderCount(Long userId) {
+        try {
+            ApiResponse<OrderCountVO> response = shopClient.orderCount(userId);
+            if (response == null || response.getCode() != 0 || response.getData() == null) {
+                log.warn("订单计数取回失败，个人中心降级为无角标 userId={} code={}",
+                    userId, response == null ? null : response.getCode());
+                return null;
+            }
+            return response.getData();
+        } catch (RuntimeException e) {
+            log.warn("订单计数调用异常，个人中心降级为无角标 userId={} err={}", userId, e.toString());
+            return null;
+        }
     }
 
     private LevelVO gapLevel(String code, int growth) {

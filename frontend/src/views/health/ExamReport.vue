@@ -4,8 +4,7 @@ import { useRoute } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
 import { carePlan, examItems, reports } from '@/api/health';
-import { findListing } from '@/api/shop';
-import type { Product } from '@/types/shop';
+import { useCards } from '@/composables/useCards';
 import type { ExamItem } from '@/types/health';
 import { useReveal } from '@/composables/useReveal';
 
@@ -102,10 +101,8 @@ const recheck = computed(() => {
   ];
 });
 
-const kitIds = ['sku-footbath', 'sku-goji', 'sku-huangqi'];
-const kitProducts = computed(() =>
-  kitIds.map((k) => findListing(k)).filter((p): p is Product => Boolean(p))
-);
+const kitIds = ref(['sku-footbath', 'sku-goji', 'sku-huangqi']);
+const { cards: kitProducts } = useCards(kitIds);
 
 const sources = [
   { icon: 'thermometer', line: '血压：微衡 BP-320 上臂式，蓝牙同步至档案，手动补录 4 条' },

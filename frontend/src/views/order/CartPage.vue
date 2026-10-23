@@ -1,68 +1,107 @@
 <script setup lang="ts">
+/**
+ * 购物车（§4.4 `GET/POST/PUT/DELETE /shop/cart-item`）。
+ *
+ * 与 mock 时代的差异（§8.2）：
+ * - 行是 `CartLineVO`：`checked`（不是 `selected`）、`quantity`（不是 `qty`）、
+ *   `specText`（不是 `specs`）、`skuId` 才是增删改的键（不是商品 id）。
+ * - **金额只认 `summary`**：商品总额 / 运费 / 实付 / 包邮差额全部由服务端算好，
+ *   前端不再乘加，也不再有 199/8 的硬编码。
+ * - 写接口全部返回 `data: null`，所以每个动作都由 store 内部串行执行后重拉整车。
+ * - 收藏在 v1.5 没有接口（§7 #2 / `8208`），「移入收藏」只提示，**不删行**。
+ */
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
-import { allListings } from '@/api/shop';
-import { favProductIds } from '@/api/mock-user';
+import { recommend } from '@/api/shop-api';
+import { imageFor } from '@/api/shop-assets';
 import { useCartStore } from '@/stores/cart';
-import { useConfigStore } from '@/stores/config';
+import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
-import type { CartLine } from '@/types/shop';
-import { yuan } from '@/utils/format';
+import { num, yuan } from '@/utils/format';
+import type { CartLineVO, ProductCardVO } from '@/types/shop-api';
 
 const cart = useCartStore();
-const config = useConfigStore();
+const user = useUserStore();
 const router = useRouter();
 useReveal();
 
 const pending = ref<'' | 'bulk' | 'clear'>('');
 
-const allSelected = computed(() => cart.lines.every((l) => l.selected));
-const cartIds = computed(() => cart.lines.map((l) => l.product.id));
-const recommends = computed(() =>
-  allListings.filter((p) => !cartIds.value.includes(p.id)).slice(0, 4)
-);
+const allSelected = computed(() => cart.allSelected);
+const lowStock = computed(() => cart.lowStockThreshold);
 
-// 包邮门槛由 SYS_CONFIG 下发（§8.2：删除 199 硬编码）
+/** 包邮门槛与差额由 `summary` 下发（`thresholdGap` 已按已选金额算好）。 */
 const freeTarget = computed(() => cart.freeShippingThreshold);
-const lowStock = computed(() => config.lowStockThreshold);
-const gapToFree = computed(() => Math.max(0, freeTarget.value - cart.goodsTotal));
+const gapToFree = computed(() => cart.thresholdGap);
 const freePercent = computed(() =>
-  freeTarget.value ? Math.min(100, Math.round((cart.goodsTotal / freeTarget.value) * 100)) : 0
+  freeTarget.value
+    ? Math.min(100, Math.round(((freeTarget.value - gapToFree.value) / freeTarget.value) * 100))
+    : 0
 );
 
-onMounted(() => {
-  void config.ensureLoaded();
-});
+/* ---------- 猜你喜欢：后端推荐位，剔掉已在车里的商品 ---------- */
+const recos = ref<ProductCardVO[]>([]);
 
-function groupTotal(lines: CartLine[]): number {
-  const sum = lines
-    .filter((l) => l.selected)
-    .reduce((s, l) => s + l.qty * l.product.price, 0);
-  return Math.round(sum * 100) / 100;
+async function loadRecos() {
+  try {
+    const list = await recommend(12);
+    const inCart = new Set(cart.lines.map((l) => l.productId));
+    recos.value = list.filter((p) => !inCart.has(p.id)).slice(0, 4);
+  } catch {
+    recos.value = [];
+  }
 }
 
-function groupSelected(lines: CartLine[]): boolean {
-  return lines.every((l) => l.selected);
+onMounted(async () => {
+  await cart.ensureLoaded();
+  void loadRecos();
+});
+
+/** 单行小计：行单价（服务端权威）乘数量，仅用于展示。 */
+function lineSubtotal(line: CartLineVO): number {
+  return num(line.price) * line.quantity;
+}
+
+/** 店铺已选合计：同上，逐行累加；**不是**运费/应付的估算。 */
+function groupSelectedTotal(lines: CartLineVO[]): number {
+  return lines.filter((l) => l.checked).reduce((s, l) => s + lineSubtotal(l), 0);
+}
+
+function groupSelected(lines: CartLineVO[]): boolean {
+  return lines.length > 0 && lines.every((l) => l.checked);
 }
 
 function confirmPending() {
-  if (pending.value === 'bulk') cart.removeSelected();
-  if (pending.value === 'clear') cart.clear();
+  if (pending.value === 'bulk') void cart.removeSelected();
+  if (pending.value === 'clear') void cart.clear();
   pending.value = '';
 }
 
-function moveToFavorite(line: CartLine) {
-  cart.remove(line.product.id);
-  // 收藏由社区域提供（GET /community/user-favorite），后端未实现前仍用 mock 列表
-  if (!favProductIds.includes(line.product.id)) favProductIds.unshift(line.product.id);
-  cart.toast = `${line.product.name} 已移入我的收藏`;
-  window.setTimeout(() => (cart.toast = ''), 2200);
+function shopTag(type: string) {
+  return type === 'self' ? '自营' : '入驻';
+}
+
+function lineImage(line: CartLineVO) {
+  return imageFor(line.skuCode, line.imageAlt);
+}
+
+function moveToFavorite(line: CartLineVO) {
+  // §7 #2：v1.5 无收藏表，接口返回 8208；不删除购物车行，避免「移走但没存下」
+  cart.notify(`${line.name} 收藏功能本期未开通（8208）`);
 }
 
 function goCheckout() {
-  router.push({ name: 'checkout' });
+  if (!user.loggedIn) {
+    void router.push({ name: 'login', query: { redirect: '/checkout' } });
+    return;
+  }
+  void router.push({ name: 'checkout' });
+}
+
+function goLogin() {
+  void router.push({ name: 'login', query: { redirect: '/cart' } });
 }
 </script>
 
@@ -74,7 +113,31 @@ function goCheckout() {
       <span>购物车</span>
     </nav>
 
-    <div v-if="!cart.lines.length" class="card empty-card reveal">
+    <div v-if="!user.loggedIn" class="card empty-card reveal">
+      <div class="empty">
+        <Icon name="user-circle" :size="34" />
+        <strong>登录后查看购物车</strong>
+        <span>购物车接口需要登录态（§4.4）。登录后加购的商品会存在服务端，换设备也能看到。</span>
+        <div class="empty-act">
+          <button class="btn primary sm" type="button" @click="goLogin">去登录</button>
+          <RouterLink to="/shop" class="btn ghost sm">先去逛逛</RouterLink>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="!cart.loaded && cart.loading" class="card empty-card reveal" aria-busy="true">
+      <div class="empty">
+        <Icon name="arrows-clockwise" :size="28" />
+        <span>正在加载购物车…</span>
+      </div>
+    </div>
+
+    <p v-else-if="cart.error" class="load-error" role="alert">
+      <Icon name="warning-circle" :size="14" />{{ cart.error }}
+      <button class="lnk" type="button" @click="cart.refresh()">重试</button>
+    </p>
+
+    <div v-else-if="!cart.lines.length" class="card empty-card reveal">
       <div class="empty">
         <Icon name="cart-simple" :size="34" />
         <strong>购物车还是空的</strong>
@@ -120,46 +183,55 @@ function goCheckout() {
                   @click="cart.toggleShop(g.shopId)"
                 ></button>
                 <RouterLink class="g-shop" :to="`/shop/brand/${g.shopId}`">{{ g.shopName }}</RouterLink>
-                <span class="tag tag-jade">{{ g.tag }}</span>
+                <span class="tag tag-jade">{{ shopTag(g.shopType) }}</span>
                 <span class="g-count num">{{ g.lines.length }} 种</span>
                 <p class="g-total">
-                  合计
-                  <b class="price num"><i class="sym">¥</i>{{ yuan(groupTotal(g.lines)) }}</b>
+                  已选合计
+                  <b class="price num"><i class="sym">¥</i>{{ yuan(groupSelectedTotal(g.lines)) }}</b>
                 </p>
               </header>
 
               <ul class="lines">
                 <li
                   v-for="l in g.lines"
-                  :key="l.product.id"
+                  :key="l.skuId"
                   class="line"
-                  :class="{ off: !l.selected }"
+                  :class="{ off: !l.checked, dead: l.skuStatus !== 'on_sale' || l.productStatus !== 'on_sale' }"
                 >
                   <button
                     type="button"
                     class="check"
-                    :class="{ on: l.selected }"
+                    :class="{ on: l.checked }"
                     role="checkbox"
-                    :aria-checked="l.selected"
-                    :aria-label="`选择 ${l.product.name}`"
-                    @click="cart.toggle(l.product.id)"
+                    :aria-checked="l.checked"
+                    :aria-label="`选择 ${l.name}`"
+                    :disabled="l.skuStatus !== 'on_sale' || l.productStatus !== 'on_sale'"
+                    @click="cart.toggle(l.skuId)"
                   ></button>
 
-                  <RouterLink class="media" :to="`/shop/product/${l.product.id}`">
-                    <img :src="l.product.image" :alt="l.product.imageAlt" loading="lazy" />
+                  <RouterLink class="media" :to="`/shop/product/${l.productId}`">
+                    <img :src="lineImage(l)" :alt="l.imageAlt || l.name" loading="lazy" />
                   </RouterLink>
 
                   <div class="info">
                     <h3 class="lname">
-                      <RouterLink :to="`/shop/product/${l.product.id}`">{{ l.product.name }}</RouterLink>
+                      <RouterLink :to="`/shop/product/${l.productId}`">{{ l.name }}</RouterLink>
                     </h3>
-                    <p class="lspecs">{{ l.specs }}</p>
-                    <p class="lmeta">{{ l.product.brand }} · {{ l.product.category }}</p>
+                    <p class="lspecs">{{ l.specText }}</p>
+                    <p class="lmeta">
+                      <span v-if="l.freeShipping" class="lmeta-tag">包邮</span>
+                      <span v-if="num(l.priceDropAmount) > 0" class="lmeta-drop">
+                        较加购时降 ¥{{ yuan(l.priceDropAmount) }}
+                      </span>
+                      <span v-if="l.skuStatus !== 'on_sale' || l.productStatus !== 'on_sale'" class="lmeta-off">
+                        该规格已下架，请移除
+                      </span>
+                    </p>
                   </div>
 
                   <p class="cell price-cell">
                     <span class="lbl">单价</span>
-                    <span class="price num"><i class="sym">¥</i>{{ yuan(l.product.price) }}</span>
+                    <span class="price num"><i class="sym">¥</i>{{ yuan(l.price) }}</span>
                   </p>
 
                   <div class="cell qty-cell">
@@ -168,31 +240,31 @@ function goCheckout() {
                       <button
                         type="button"
                         class="stp"
-                        :disabled="l.qty <= 1"
-                        :aria-label="`减少 ${l.product.name} 的数量`"
-                        @click="cart.setQty(l.product.id, l.qty - 1)"
+                        :disabled="l.quantity <= 1"
+                        :aria-label="`减少 ${l.name} 的数量`"
+                        @click="cart.setQty(l.skuId, l.quantity - 1)"
                       >
                         <Icon name="minus" :size="13" />
                       </button>
-                      <span class="qty num">{{ l.qty }}</span>
+                      <span class="qty num">{{ l.quantity }}</span>
                       <button
                         type="button"
                         class="stp"
-                        :disabled="l.qty >= l.product.stock"
-                        :aria-label="`增加 ${l.product.name} 的数量`"
-                        @click="cart.setQty(l.product.id, l.qty + 1)"
+                        :disabled="l.quantity >= l.stock"
+                        :aria-label="`增加 ${l.name} 的数量`"
+                        @click="cart.setQty(l.skuId, l.quantity + 1)"
                       >
                         <Icon name="plus" :size="13" />
                       </button>
                     </div>
-                    <p v-if="l.product.stock <= lowStock" class="stock warn">仅剩 {{ l.product.stock }} 件</p>
+                    <p v-if="l.stock <= lowStock" class="stock warn">仅剩 {{ l.stock }} 件</p>
                     <p v-else class="stock">库存充足</p>
-                    <p v-if="l.qty >= l.product.stock" class="stock cap">已达库存上限</p>
+                    <p v-if="l.quantity >= l.stock" class="stock cap">已达库存上限</p>
                   </div>
 
                   <p class="cell sub-cell">
                     <span class="lbl">小计</span>
-                    <span class="price num sub"><i class="sym">¥</i>{{ yuan(l.qty * l.product.price) }}</span>
+                    <span class="price num sub"><i class="sym">¥</i>{{ yuan(lineSubtotal(l)) }}</span>
                   </p>
 
                   <div class="cell act-cell">
@@ -201,7 +273,7 @@ function goCheckout() {
                       <button
                         type="button"
                         class="icon-btn"
-                        :aria-label="`把 ${l.product.name} 移入收藏`"
+                        :aria-label="`把 ${l.name} 移入收藏`"
                         @click="moveToFavorite(l)"
                       >
                         <Icon name="star" :size="16" />
@@ -209,8 +281,8 @@ function goCheckout() {
                       <button
                         type="button"
                         class="icon-btn"
-                        :aria-label="`删除 ${l.product.name}`"
-                        @click="cart.remove(l.product.id)"
+                        :aria-label="`删除 ${l.name}`"
+                        @click="cart.remove(l.skuId)"
                       >
                         <Icon name="trash" :size="16" />
                       </button>
@@ -252,7 +324,7 @@ function goCheckout() {
           <section class="card sum" aria-label="结算金额">
             <p class="s-count">已选 <b class="num">{{ cart.selectedCount }}</b> 件</p>
 
-            <div v-if="cart.goodsTotal < freeTarget" class="free-bar">
+            <div v-if="gapToFree > 0" class="free-bar">
               <div class="fb-track" role="presentation">
                 <i :style="{ width: `${freePercent}%` }"></i>
               </div>
@@ -271,8 +343,12 @@ function goCheckout() {
                 <dt>商品总额</dt>
                 <dd class="num">¥{{ yuan(cart.goodsTotal) }}</dd>
               </div>
+              <div v-if="num(cart.data?.summary.pointDeductAmount) > 0">
+                <dt>积分抵扣</dt>
+                <dd class="num off">−¥{{ yuan(cart.data?.summary.pointDeductAmount) }}</dd>
+              </div>
               <div>
-                <dt>运费（估算）</dt>
+                <dt>运费</dt>
                 <dd class="num">{{ cart.freight ? `¥${yuan(cart.freight)}` : '免运费' }}</dd>
               </div>
             </dl>
@@ -299,16 +375,16 @@ function goCheckout() {
         <header class="sec-head">
           <div>
             <h2>猜你喜欢</h2>
-            <p>按购物车里的类目与常购品牌补充</p>
+            <p>来自服务端推荐位（§4.2.2 `recommend`），已剔除购物车里的商品</p>
           </div>
           <RouterLink to="/shop/list" class="more">
             全部商品 <Icon name="arrow-right" :size="13" />
           </RouterLink>
         </header>
-        <div v-if="recommends.length" class="grid">
-          <ProductCard v-for="p in recommends" :key="p.id" :product="p" />
+        <div v-if="recos.length" class="grid">
+          <ProductCard v-for="p in recos" :key="p.id" :product="p" />
         </div>
-        <p v-else class="no-rec">示例商品已全部在购物车里，暂时没有可推荐的新品。</p>
+        <p v-else class="no-rec">推荐位暂无可展示的商品。</p>
       </section>
 
       <div class="m-bar" aria-label="结算摘要">
@@ -463,6 +539,36 @@ function goCheckout() {
   &.off {
     opacity: 0.62;
   }
+
+  &.dead {
+    background: var(--surface-2);
+
+    .media,
+    .info {
+      opacity: 0.55;
+    }
+  }
+}
+
+.load-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 16px;
+  border: 1px solid var(--trade-tint);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--trade);
+  font-size: 12.5px;
+
+  .lnk {
+    border: 0;
+    background: none;
+    color: var(--brand);
+    font-size: 12.5px;
+    text-decoration: underline;
+    cursor: pointer;
+  }
 }
 
 .check {
@@ -550,9 +656,30 @@ function goCheckout() {
   }
 
   .lmeta {
-    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 3px;
     color: var(--ink-3);
     font-size: 11.5px;
+  }
+
+  .lmeta-tag {
+    padding: 1px 7px;
+    border-radius: var(--radius-chip);
+    background: var(--brand-tint);
+    color: var(--brand);
+    font-size: 11px;
+  }
+
+  .lmeta-drop {
+    color: var(--trade);
+  }
+
+  .lmeta-off {
+    color: var(--trade);
+    font-weight: 600;
   }
 }
 

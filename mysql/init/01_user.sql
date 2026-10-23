@@ -1,5 +1,5 @@
 -- =============================================================
--- 海屋筹 数据库初始化 v1.5：用户模块（8 张表）
+-- 海屋筹 数据库初始化 v1.5：用户模块（7 张表）
 -- 依据: 数据库设计v1.5.md §2（裁剪自 数据库设计v2.md §2）
 -- 引擎: InnoDB   字符集: utf8mb4 / utf8mb4_0900_ai_ci
 -- 依赖: 无（本文件是全库第一个业务脚本）
@@ -135,29 +135,16 @@ CREATE TABLE ADDRESS (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '收货地址表';
 
 -- -------------------------------------------------------------
--- 2.5 VERIFICATION_CODE 验证码表
+-- 2.5 验证码（v1.5 迁至 Redis，不建表）
+--
+-- 键位见 API接口文档.md §2.5 与 VerificationCodeStore：
+--   verify:code:{scene}:{target}  HASH   {hash, attempts, sentAt}   TTL 5m
+--   verify:cool:{scene}:{target}  STRING 冷却标记                   TTL 60s
+--   verify:send:{target}:{yyyyMMdd} STRING 当日已发条数             TTL 到次日 00:00
+--   verify:ip:{ip}                ZSET   发送时刻，滚动一小时窗
+-- 原 VERIFICATION_CODE 表的 13 列已全部废弃：code_text 明文列不再存在（§1.10），
+-- status/verified_at 由「键存在与否」表达，max_attempts 固定为常量 5。
 -- -------------------------------------------------------------
-CREATE TABLE VERIFICATION_CODE (
-  id           bigint       NOT NULL AUTO_INCREMENT COMMENT '主键',
-  target       varchar(64)  NOT NULL COMMENT '手机号或邮箱',
-  scene        varchar(32)  NOT NULL COMMENT '场景 login/register/reset_password/bind_phone/delete_account',
-  code_hash    varchar(255) NOT NULL COMMENT '验证码哈希，禁止明文',
-  code_text    varchar(10)  NULL COMMENT '仅 dev/test 写入便于联调，生产必须 NULL',
-  status       varchar(16)  NOT NULL DEFAULT 'sent' COMMENT 'sent/verified/expired/used',
-  attempts     tinyint      NOT NULL DEFAULT 0 COMMENT '已校验次数',
-  max_attempts tinyint      NOT NULL DEFAULT 5 COMMENT '次数上限',
-  send_ip      varchar(45)  NULL COMMENT '发送来源 IP',
-  expires_at   datetime     NOT NULL COMMENT '过期时间，建议 5 分钟',
-  verified_at  datetime     NULL COMMENT '校验通过时间',
-  created_at   datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  updated_at   datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-  PRIMARY KEY (id),
-  KEY idx_target_scene_time (target, scene, created_at),
-  KEY idx_status (status),
-  CONSTRAINT chk_vcode_scene CHECK (scene IN ('login', 'register', 'reset_password', 'bind_phone', 'delete_account')),
-  CONSTRAINT chk_vcode_status CHECK (status IN ('sent', 'verified', 'expired', 'used')),
-  CONSTRAINT chk_vcode_attempts CHECK (attempts BETWEEN 0 AND 5)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '验证码表';
 
 -- -------------------------------------------------------------
 -- 2.6 USER_TOKEN 刷新令牌表

@@ -2,32 +2,24 @@
 import { computed, onMounted, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
-import { orders, favProductIds } from '@/api/mock-user';
+import { favProductIds } from '@/api/favorites';
 import { memberStats as fetchMemberStats } from '@/api/user-api';
-import { findListing } from '@/api/shop';
+import { useCards } from '@/composables/useCards';
 import { latestAnalysis } from '@/api/ai';
 import { vitalCards } from '@/api/health';
 import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
 import { errorMessage } from '@/api/http';
 import type { MemberStats } from '@/types/api';
-import type { OrderStatus } from '@/types/user';
 
 useReveal();
 
 const user = useUserStore();
 
-// 订单统计仍走 mock：haiwu-shop 尚未实现（§8.1 的 status-count 为内部接口）
-const countOf = (s: OrderStatus) => orders.filter((o) => o.status === s).length;
-
-const todos = [
-  { label: '待付款', to: '/user/orders?status=pending_pay', count: countOf('pending_pay'), icon: 'coins' },
-  { label: '待发货', to: '/user/orders?status=pending_ship', count: countOf('pending_ship'), icon: 'package' },
-  { label: '待收货', to: '/user/orders?status=pending_recv', count: countOf('pending_recv'), icon: 'truck' },
-  { label: '退款售后', to: '/user/orders', count: 0, icon: 'first-aid' },
-];
-
-/* ---------- 会员等级（GET /user/user/member-stats） ---------- */
+/* ---------- 会员等级 + 订单待办（GET /user/user/member-stats，§4.1.3） ----------
+ * 待办角标随会员卡片一次返回（服务端经 §5.4 #6 从 shop 取回后并入），不再单独调
+ * /shop/order-main/status-count：个人中心首屏只要「有几单待办」，多打一个接口只会多
+ * 一条可能失败的链路。shop 不可用时 orderCount 为 null（§7 降级），这里按 0 显示。 */
 const stats = ref<MemberStats | null>(null);
 const statsLoading = ref(false);
 const statsError = ref('');
@@ -44,7 +36,32 @@ async function loadStats() {
   }
 }
 
-onMounted(loadStats);
+onMounted(() => {
+  void loadStats();
+});
+
+const todos = computed(() => [
+  {
+    label: '待付款',
+    to: '/user/orders?status=pending_pay',
+    count: stats.value?.orderCount?.pendingPay ?? 0,
+    icon: 'coins',
+  },
+  {
+    label: '待发货',
+    to: '/user/orders?status=pending_ship',
+    count: stats.value?.orderCount?.pendingShip ?? 0,
+    icon: 'package',
+  },
+  {
+    label: '待收货',
+    to: '/user/orders?status=pending_recv',
+    count: stats.value?.orderCount?.pendingRecv ?? 0,
+    icon: 'truck',
+  },
+  // 售后未开通（8201），固定 0；保留入口是为了不和运营侧的说法冲突
+  { label: '退款售后', to: '/user/orders', count: 0, icon: 'first-aid' },
+]);
 
 const currentLevelName = computed(() => stats.value?.currentLevel.name ?? user.level ?? '普通卡');
 const growth = computed(() => stats.value?.growthValue ?? user.growthValue);
@@ -62,9 +79,9 @@ function trendIcon(t: string) {
 }
 
 const shownVitals = vitalCards.slice(0, 3);
-const favProducts = computed(() =>
-  favProductIds.slice(0, 3).map((id) => findListing(id)).filter((p) => !!p)
-);
+// 收藏本身仍是前端演示数据（v1.5 无收藏表），卡片走后端真实商品
+const favIds = ref<string[]>(favProductIds.slice(0, 3));
+const { cards: favProducts } = useCards(favIds);
 </script>
 
 <template>

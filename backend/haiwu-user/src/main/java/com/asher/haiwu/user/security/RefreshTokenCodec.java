@@ -49,7 +49,7 @@ public final class RefreshTokenCodec {
         }
     }
 
-    /** 验证码同样只存摘要（{@code VERIFICATION_CODE.code_hash}），比对用同一套 hex。 */
+    /** 验证码同样只存摘要（Redis {@code verify:code:*} 的 {@code hash} 字段），比对用同一套 hex。 */
     public static String codeHash(String code) {
         return hash(code);
     }

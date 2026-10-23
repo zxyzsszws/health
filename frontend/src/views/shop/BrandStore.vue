@@ -1,47 +1,113 @@
 <script setup lang="ts">
+/**
+ * 店铺页（§4.3 `/shop/brand/:id`）。
+ *
+ * `:id` 现在是**数字主键字符串**（`ShopVO.id`），不再是 mock 的 `sh-haiwu` 语义 id。
+ * 数据来源：`GET /shop/shop/{id}` + `GET /shop/shop/{id}/products` + `GET /shop/shop`（同类店铺）。
+ * 「关注」在 v1.5 无能力（§7，`8202`），按钮只做提示，不再维护本地 `follow` 状态。
+ */
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
-import { brandShops, findShop, shopProducts } from '@/api/shop';
-import type { BrandShop } from '@/types/shop';
+import { listShops, shopDetail, shopProducts } from '@/api/shop-api';
+import { sceneFor } from '@/api/shop-assets';
+import { errorMessage } from '@/api/http';
 import { useReveal } from '@/composables/useReveal';
+import { useCartStore } from '@/stores/cart';
+import { useConfigStore } from '@/stores/config';
 import { compactCount } from '@/utils/format';
+import type { ProductCardVO, ShopVO } from '@/types/shop-api';
 
 const route = useRoute();
-const id = computed(() => String(route.params.id ?? ''));
-const shop = computed<BrandShop | undefined>(() => findShop(id.value));
+const cart = useCartStore();
+const config = useConfigStore();
+useReveal();
 
-const goods = computed(() =>
-  shop.value ? [...shopProducts(shop.value.id)].sort((a, b) => b.sold - a.sold) : []
+/** 包邮门槛来自 SYS_CONFIG（§8.2），模板里不写死 199。 */
+const freeShippingText = computed(() =>
+  config.loaded ? `满 ${config.freeShippingThreshold} 元` : '满额包邮'
 );
 
-const others = computed(() => brandShops.filter((s) => s.id !== id.value));
+const id = computed(() => String(route.params.id ?? ''));
 
-const follow = ref(false);
-watch(id, () => {
-  follow.value = false;
-});
+const shop = ref<ShopVO | null>(null);
+const goods = ref<ProductCardVO[]>([]);
+const total = ref(0);
+const loading = ref(true);
+const error = ref('');
+const others = ref<ShopVO[]>([]);
 
-useReveal();
+async function load() {
+  loading.value = true;
+  error.value = '';
+  shop.value = null;
+  goods.value = [];
+  try {
+    const [detail, page] = await Promise.all([
+      shopDetail(id.value),
+      shopProducts(id.value, { sortBy: 'sales', page: 1, pageSize: 30 }),
+    ]);
+    shop.value = detail;
+    goods.value = page.records;
+    total.value = page.total;
+  } catch (e) {
+    error.value = errorMessage(e);
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function loadOthers() {
+  try {
+    const page = await listShops(1, 12);
+    others.value = page.records.filter((s) => s.id !== id.value);
+  } catch {
+    others.value = [];
+  }
+}
+
+watch(
+  id,
+  () => {
+    void load();
+    void loadOthers();
+  },
+  { immediate: true }
+);
+
+/** 店铺主图同样是 R12「后端不下发图片」，按场景图轮转。 */
+const heroImage = computed(() => sceneFor(0));
+
+function follow() {
+  cart.notify('关注店铺功能暂未开通（8202）');
+}
 </script>
 
 <template>
   <div class="container shop-page">
-    <nav v-if="shop" class="crumbs" aria-label="面包屑">
+    <nav class="crumbs" aria-label="面包屑">
       <RouterLink to="/shop">商城首页</RouterLink>
       <Icon name="caret-right" :size="12" />
-      <RouterLink to="/shop/brand/sh-haiwu">入驻品牌</RouterLink>
-      <Icon name="caret-right" :size="12" />
-      <span class="crumb-now">{{ shop.display }}</span>
+      <span class="crumb-now">{{ shop?.displayName ?? '店铺详情' }}</span>
     </nav>
 
-    <div v-if="!shop" class="empty shop-empty">
+    <p v-if="error" class="load-error" role="alert">
+      <Icon name="warning-circle" :size="14" />{{ error }}
+      <button class="lnk" type="button" @click="load">重试</button>
+    </p>
+
+    <div v-else-if="loading" class="empty shop-empty" aria-busy="true">
+      <Icon name="arrows-clockwise" :size="26" />
+      <span>正在加载店铺…</span>
+    </div>
+
+    <div v-else-if="!shop" class="empty shop-empty">
       <Icon name="storefront" :size="32" />
       <strong>店铺不存在或已退出入驻</strong>
-      <span>示例环境只保留了有限的几家品牌店。</span>
+      <span>v1.5 只保留 `status=open` 的自营店。</span>
       <div class="se-acts">
-        <RouterLink to="/shop/brand/sh-haiwu" class="btn primary sm">去海屋严选</RouterLink>
+        <RouterLink to="/shop" class="btn primary sm">回商城首页</RouterLink>
         <RouterLink to="/shop/list" class="btn ghost sm">全部商品</RouterLink>
       </div>
     </div>
@@ -50,32 +116,22 @@ useReveal();
       <!-- 店铺头图 -->
       <section class="hero reveal">
         <div class="hero-media">
-          <img :src="shop.image" :alt="shop.imageAlt" />
-          <span class="hero-tag">{{ shop.tag }}</span>
-          <button
-            class="hero-follow"
-            type="button"
-            :class="{ on: follow }"
-            :aria-pressed="follow"
-            @click="follow = !follow"
-          >
-            <Icon :name="follow ? 'check-circle' : 'plus'" :size="14" />
-            <span>{{ follow ? '已关注' : '关注' }}</span>
+          <img :src="heroImage" :alt="`${shop.displayName} 场景图`" />
+          <span class="hero-tag">{{ shop.shopType === 'self' ? '自营' : '入驻' }}</span>
+          <button class="hero-follow" type="button" @click="follow">
+            <Icon name="plus" :size="14" />
+            <span>关注</span>
           </button>
           <div class="hero-copy">
-            <h1>{{ shop.display }}</h1>
+            <h1>{{ shop.displayName }}</h1>
             <p class="hc-line">{{ shop.tagline }}</p>
             <p class="hc-meta">
               <Icon name="map-pin" :size="12" />
               <span>{{ shop.place }}</span>
               <span class="dot"></span>
-              <span>入驻于 {{ shop.since }} 年</span>
+              <span>入驻于 {{ shop.sinceYear }} 年</span>
               <span class="dot"></span>
-              <RouterLink
-                v-if="goods.length"
-                :to="`/shop/product/${goods[0].id}`"
-                class="hc-link"
-              >
+              <RouterLink v-if="goods.length" :to="`/shop/product/${goods[0].id}`" class="hc-link">
                 进店看商品
               </RouterLink>
             </p>
@@ -84,7 +140,7 @@ useReveal();
 
         <ul class="stats">
           <li>
-            <b class="num st-fans">{{ compactCount(shop.followers) }}</b>
+            <b class="num st-fans">{{ compactCount(shop.followerCount) }}</b>
             <span>粉丝</span>
           </li>
           <li>
@@ -96,7 +152,7 @@ useReveal();
             <span>平均发货（小时）</span>
           </li>
           <li>
-            <b class="num">{{ goods.length }}</b>
+            <b class="num">{{ total }}</b>
             <span>在售 SKU</span>
           </li>
         </ul>
@@ -117,7 +173,8 @@ useReveal();
                 <em class="qv num">{{ q.value }}</em>
               </li>
             </ul>
-            <p class="sc-note">演示数据，不提供真实证照查询。</p>
+            <p v-if="!shop.qualifications.length" class="sc-note">该店未上传资质信息。</p>
+            <p v-else class="sc-note">资质由平台核验，演示数据不提供真实证照查询。</p>
           </section>
 
           <section class="side-card card">
@@ -126,7 +183,7 @@ useReveal();
               购买须知
             </h2>
             <ul class="notices">
-              <li v-for="n in shop.notices" :key="n">
+              <li v-for="(n, i) in shop.notices" :key="i">
                 <span class="nt-dot"></span>
                 <span>{{ n }}</span>
               </li>
@@ -144,7 +201,7 @@ useReveal();
             </h2>
             <ul class="svc-list">
               <li><span>发货</span><b>{{ shop.shipHours }} 小时内出库</b></li>
-              <li><span>包邮</span><b>满 199 元</b></li>
+              <li><span>包邮</span><b>{{ freeShippingText }}</b></li>
               <li><span>退换</span><b>7 天无理由</b></li>
               <li><span>客服</span><b>9:00 至 21:00</b></li>
             </ul>
@@ -156,11 +213,9 @@ useReveal();
           <header class="sec-head">
             <div>
               <h2>在售商品</h2>
-              <p>
-                共 <b class="num">{{ goods.length }}</b> 件，按月销从高到低排列
-              </p>
+              <p>共 <b class="num">{{ total }}</b> 件，按月销从高到低排列</p>
             </div>
-            <RouterLink to="/shop/list" class="main-more">
+            <RouterLink :to="`/shop/list?shopId=${shop.id}`" class="main-more">
               全部商品 <Icon name="arrow-right" :size="13" />
             </RouterLink>
           </header>
@@ -171,18 +226,18 @@ useReveal();
 
           <div v-else class="empty shop-empty">
             <Icon name="package" :size="28" />
-            <strong>这家店暂时没有可展示的商品</strong>
-            <span>示例数据未给 {{ shop.name }} 配置 SKU。</span>
+            <strong>这家店暂时没有在售商品</strong>
+            <span>只展示 `status=on_sale` 且未软删的商品。</span>
             <RouterLink to="/shop/list" class="btn primary sm">去全部商品</RouterLink>
           </div>
         </section>
       </div>
 
-      <!-- 同类品牌 -->
-      <section class="peer reveal">
+      <!-- 同类店铺 -->
+      <section v-if="others.length" class="peer reveal">
         <header class="sec-head">
           <div>
-            <h2>同类品牌</h2>
+            <h2>其他店铺</h2>
             <p>同样已备案资质，可直接进店</p>
           </div>
         </header>
@@ -190,7 +245,7 @@ useReveal();
           <li v-for="s in others" :key="s.id">
             <RouterLink :to="`/shop/brand/${s.id}`" class="peer-pill">
               <Icon name="storefront" :size="13" />
-              <span>{{ s.name }}</span>
+              <span>{{ s.displayName }}</span>
               <em class="num">{{ s.positiveRate }}%</em>
             </RouterLink>
           </li>
@@ -233,6 +288,23 @@ useReveal();
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+}
+
+.load-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--trade);
+  font-size: 12.5px;
+
+  .lnk {
+    border: 0;
+    background: none;
+    color: var(--brand);
+    font-size: 12.5px;
+    text-decoration: underline;
+    cursor: pointer;
   }
 }
 
@@ -349,12 +421,6 @@ useReveal();
 
   &:active {
     transform: scale(0.97);
-  }
-
-  &.on {
-    background: var(--brand);
-    border-color: transparent;
-    color: var(--on-brand);
   }
 }
 

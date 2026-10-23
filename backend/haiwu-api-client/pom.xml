@@ -22,6 +22,15 @@
             <artifactId>spring-cloud-starter-openfeign</artifactId>
         </dependency>
         <dependency>
+            <!-- 本模块的 Feign 接口全部按服务名寻址（@FeignClient(name="haiwu-user")），
+                 代理创建时必须能解析到实例，缺了这个 starter 会直接抛
+                 "No Feign Client for loadBalancing defined" 并让整个服务起不来。
+                 放在这里而不是各业务模块：只有真正 @Autowired 了 Feign 接口的模块才会
+                 实例化代理，逐个模块加必然漏（user 只 import 不注入，一直没暴露）。 -->
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-loadbalancer</artifactId>
+        </dependency>
+        <dependency>
             <!-- ErrorDecoder 解析上游 ApiResponse -->
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>

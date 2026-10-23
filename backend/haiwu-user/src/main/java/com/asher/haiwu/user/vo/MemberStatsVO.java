@@ -1,5 +1,6 @@
 package com.asher.haiwu.user.vo;
 
+import com.asher.haiwu.client.dto.OrderCountVO;
 import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -10,6 +11,11 @@ import lombok.NoArgsConstructor;
  *
  * <p>{@code greeting} 由前端按时间生成、等级权益文案前端内置，响应都不含；
  * {@code checkinDays} 恒 0（无签到表，8205，前端隐藏签到卡片）。
+ *
+ * <p>P2 增补 {@code orderCount}：个人中心要「待付款/待发货/待收货」角标，数据在 shop 库，
+ * 走 §5.4 #6 的 {@code user → shop} 只读边取回（允许 60 秒陈旧）。并入本接口是为了让个人中心
+ * 首屏**一次请求**拿到会员卡片与待办角标，避免前端并发两个接口再各自处理失败。
+ * shop 不可用时该字段为 {@code null}，其余字段照常返回（§7 降级：不 404/500）。
  */
 @Data
 public class MemberStatsVO {
@@ -23,6 +29,8 @@ public class MemberStatsVO {
     private List<LevelVO> levels;
     /** 恒 0（8205） */
     private Integer checkinDays;
+    /** 订单计数（§5.4 #6）；shop 不可用时为 null，前端按 0 显示 */
+    private OrderCountVO orderCount;
 
     /** §4.1.3 的等级条目形状：{code, name, need[, gap]}。gap 仅 nextLevel 有值。 */
     @Data

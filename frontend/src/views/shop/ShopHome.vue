@@ -1,63 +1,150 @@
 <script setup lang="ts">
+/**
+ * 商城首页（§8.1 `/shop`）。
+ *
+ * 数据来源全部切真：
+ * - 运营位 `banners` / `promoTiles` / `quickEntries` / `constitutionKits` 是**前端自有内容**
+ *   （§7 #15 Banner 无表、§7 #12 无套组表），仍从 `@/api/shop` 取。
+ * - 楼层标题与分类 id 来自 `GET /shop/product/home-config`，楼层商品走 `GET /shop/product?categoryId=`。
+ * - 「猜你喜欢」走 `GET /shop/product/recommend`，加载更多退化为按页追加列表。
+ * - 入驻品牌走 `GET /shop/shop`（v1.5 种子 1 家），跳转用数字主键。
+ *
+ * §8.2 删除项：`findProduct(id)` 查表、`products.filter(category !== ...)` 的本地分楼层、
+ * `shopForProduct` 品牌名匹配——全部改由后端 id 驱动。
+ */
 import { computed, onMounted, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
 import CategoryRail from '@/components/CategoryRail.vue';
 import BannerCarousel from '@/components/BannerCarousel.vue';
-import {
-  allListings,
-  brands,
-  constitutionKits,
-  findProduct,
-  products,
-  promoTiles,
-  quickEntries,
-} from '@/api/shop';
+import { constitutionKits, promoTiles, quickEntries } from '@/api/shop';
+import { homeConfig, listProducts, listShops, recommend } from '@/api/shop-api';
+import { allProductCards, findCard } from '@/api/catalog';
+import { imageFor, sceneFor } from '@/api/shop-assets';
+import { errorMessage } from '@/api/http';
 import { latestAnalysis } from '@/api/ai';
 import { useReveal } from '@/composables/useReveal';
 import { useCartStore } from '@/stores/cart';
 import { useUserStore } from '@/stores/user';
 import { yuan } from '@/utils/format';
+import type { HomeFloorVO, ProductCardVO, ShopVO } from '@/types/shop-api';
 
 const user = useUserStore();
 const cart = useCartStore();
 useReveal();
 
-const loading = ref(true);
-const feedSize = ref(8);
-const feedEnd = computed(() => feedSize.value >= allListings.length);
-
-const feed = computed(() => {
-  const rotated = [...allListings.slice(2), ...allListings.slice(0, 2)];
-  return rotated.slice(0, feedSize.value);
-});
-
 const orderShortcuts = [
-  { label: '待付款', icon: 'clock' },
-  { label: '待发货', icon: 'package' },
-  { label: '待收货', icon: 'truck' },
-  { label: '退换售后', icon: 'arrows-clockwise' },
+  { label: '待付款', icon: 'clock', to: '/user/orders?status=pending_pay' },
+  { label: '待发货', icon: 'package', to: '/user/orders?status=pending_ship' },
+  { label: '待收货', icon: 'truck', to: '/user/orders?status=pending_recv' },
+  { label: '退换售后', icon: 'arrows-clockwise', to: '/user/orders' },
 ];
 
 const floorKeywords = ['祛湿', '补气', '助眠', '控糖', '艾灸'];
 
-const floorOne = products.filter((p) => p.category !== '智能监测');
-const floorTwo = products.filter((p) => p.category === '智能监测');
+/* ---------- 楼层：标题 + 分类 id 由 home-config 下发 ---------- */
+const floors = ref<HomeFloorVO[]>([]);
+const floorProducts = ref<ProductCardVO[][]>([]);
+const homeLoading = ref(true);
+const homeError = ref('');
 
-function addKit(ids: string[]) {
-  ids.forEach((id) => cart.add(findProduct(id)));
+async function loadFloors() {
+  homeLoading.value = true;
+  homeError.value = '';
+  try {
+    const config = await homeConfig();
+    floors.value = config.floors ?? [];
+    floorProducts.value = await Promise.all(
+      floors.value.map((f) =>
+        f.categoryIds.length
+          ? listProducts({ categoryId: f.categoryIds[0], page: 1, pageSize: 5 })
+              .then((p) => p.records)
+              .catch(() => [])
+          : Promise.resolve([])
+      )
+    );
+  } catch (e) {
+    homeError.value = errorMessage(e);
+  } finally {
+    homeLoading.value = false;
+  }
 }
 
-function loadMore() {
-  loading.value = true;
-  window.setTimeout(() => {
-    feedSize.value = Math.min(feedSize.value + 4, 13);
-    loading.value = false;
-  }, 450);
+/* ---------- 猜你喜欢：recommend 起步，之后按页追加 ---------- */
+const FEED_PAGE_SIZE = 10;
+const feed = ref<ProductCardVO[]>([]);
+const feedTotal = ref(0);
+const feedPage = ref(1);
+const feedLoading = ref(true);
+const feedMore = ref(false);
+
+async function loadFeed() {
+  feedLoading.value = true;
+  try {
+    const first = await recommend(8);
+    feed.value = first;
+    // recommend 没有 total，用列表总数决定「还有没有」
+    const page = await listProducts({ page: 1, pageSize: 1 });
+    feedTotal.value = page.total;
+  } catch {
+    feed.value = [];
+    feedTotal.value = 0;
+  } finally {
+    feedLoading.value = false;
+  }
+}
+
+const feedEnd = computed(() => feedTotal.value > 0 && feed.value.length >= feedTotal.value);
+
+async function loadMore() {
+  if (feedMore.value || feedEnd.value) return;
+  feedMore.value = true;
+  try {
+    feedPage.value += 1;
+    const page = await listProducts({ page: feedPage.value, pageSize: FEED_PAGE_SIZE });
+    const seen = new Set(feed.value.map((p) => p.id));
+    const fresh = page.records.filter((p) => !seen.has(p.id));
+    feed.value = [...feed.value, ...fresh];
+    // 追加到空页说明已经没有更多，直接标记到底
+    if (!fresh.length) feedTotal.value = feed.value.length;
+  } catch (e) {
+    cart.notify(errorMessage(e));
+  } finally {
+    feedMore.value = false;
+  }
+}
+
+/* ---------- 入驻品牌：GET /shop/shop ---------- */
+const shops = ref<ShopVO[]>([]);
+
+async function loadShops() {
+  try {
+    const page = await listShops(1, 8);
+    shops.value = page.records;
+  } catch {
+    shops.value = [];
+  }
+}
+
+/* ---------- 体质套组（§7 #12 前端维护，卡片走后端） ---------- */
+function kitImage(skuCode: string) {
+  return imageFor(skuCode, findCard(skuCode)?.imageAlt);
+}
+
+async function addKit(ids: string[]) {
+  for (const code of ids) {
+    const card = findCard(code);
+    if (!card?.skuId) continue;
+    const ok = await cart.add(card.skuId);
+    if (ok) cart.notify(`${card.name} 已加入购物车`);
+  }
 }
 
 onMounted(() => {
-  window.setTimeout(() => (loading.value = false), 600);
+  void allProductCards();
+  void loadFloors();
+  void loadFeed();
+  void loadShops();
 });
 </script>
 
@@ -73,14 +160,14 @@ onMounted(() => {
             <p class="service-name">你好，{{ user.nickname }}</p>
             <p class="service-sub">{{ user.level }} · <span class="num">{{ user.points }}</span> 积分</p>
           </div>
-          <button class="btn ghost sm sign" type="button">签到</button>
+          <RouterLink v-if="!user.loggedIn" class="btn ghost sm sign" to="/login">登录</RouterLink>
         </div>
 
         <div class="service-orders">
-          <button v-for="o in orderShortcuts" :key="o.label" type="button">
+          <RouterLink v-for="o in orderShortcuts" :key="o.label" :to="o.to" class="shortcut">
             <Icon :name="o.icon" :size="19" />
             <span>{{ o.label }}</span>
-          </button>
+          </RouterLink>
         </div>
 
         <div class="service-tongue">
@@ -98,31 +185,44 @@ onMounted(() => {
     </section>
 
     <section class="entries card">
-      <RouterLink v-for="e in quickEntries" :key="e.label" :to="e.to" class="entry">
+      <RouterLink v-for="e in quickEntries" :key="e.key" :to="e.to" class="entry">
         <span class="entry-icon"><Icon :name="e.icon" :size="20" /></span>
         <span class="entry-label">{{ e.label }}</span>
-        <em v-if="'hint' in e && e.hint">{{ e.hint }}</em>
+        <em v-if="e.hint">{{ e.hint }}</em>
       </RouterLink>
     </section>
 
-    <section class="floor reveal">
+    <p v-if="homeError" class="home-error" role="alert">
+      <Icon name="warning-circle" :size="14" />{{ homeError }}
+      <button class="lnk" type="button" @click="loadFloors">重试</button>
+    </p>
+
+    <section
+      v-for="(floor, idx) in floors"
+      :key="floor.title"
+      class="floor reveal"
+      :aria-busy="homeLoading"
+    >
       <header class="floor-head">
         <div>
-          <h2>中医养生</h2>
-          <p>批次检验报告随单发出，拆封可退</p>
+          <h2>{{ floor.title }}</h2>
+          <p>{{ idx === 1 ? '测量结果写入体征记录，不用手抄' : '批次检验报告随单发出，拆封可退' }}</p>
         </div>
-        <ul class="floor-keys">
+        <ul v-if="idx === 0" class="floor-keys">
           <li v-for="k in floorKeywords" :key="k">
             <RouterLink :to="`/shop/list?q=${k}`">{{ k }}</RouterLink>
           </li>
         </ul>
-        <RouterLink to="/shop/list" class="floor-more">
-          查看全部 <Icon name="arrow-right" :size="14" />
+        <RouterLink
+          :to="idx === 1 ? '/health' : `/shop/list?cat=${floor.categoryIds[0]}`"
+          class="floor-more"
+        >
+          {{ idx === 1 ? '我的档案' : '查看全部' }} <Icon name="arrow-right" :size="14" />
         </RouterLink>
       </header>
 
-      <div class="floor-body one">
-        <article class="promo">
+      <div class="floor-body" :class="idx === 1 ? 'two' : 'one'">
+        <article v-if="idx === 0" class="promo">
           <img :src="promoTiles.tcm" alt="石板上的中药材与青瓷茶器" />
           <div class="promo-copy">
             <h3>秋分后先养脾胃</h3>
@@ -130,23 +230,8 @@ onMounted(() => {
             <RouterLink to="/shop/list?q=补气" class="btn sm ghost block">看组合</RouterLink>
           </div>
         </article>
-        <ProductCard v-for="p in floorOne" :key="p.id" :product="p" />
-      </div>
-    </section>
 
-    <section class="floor reveal">
-      <header class="floor-head">
-        <div>
-          <h2>智能监测</h2>
-          <p>测量结果写入体征记录，不用手抄</p>
-        </div>
-        <RouterLink to="/health" class="floor-more">
-          我的档案 <Icon name="arrow-right" :size="14" />
-        </RouterLink>
-      </header>
-
-      <div class="floor-body two">
-        <article class="connect">
+        <article v-else class="connect">
           <h3>连上就能用</h3>
           <ol>
             <li><span class="step">1</span>设备蓝牙配对</li>
@@ -155,8 +240,13 @@ onMounted(() => {
           </ol>
           <p class="connect-note">已适配 27 个型号，详见设备详情页。</p>
         </article>
-        <ProductCard v-for="p in floorTwo" :key="p.id" :product="p" />
+
+        <ProductCard v-for="p in floorProducts[idx] ?? []" :key="p.id" :product="p" />
       </div>
+
+      <p v-if="!homeLoading && !(floorProducts[idx] ?? []).length" class="floor-empty">
+        该楼层暂无在售商品。
+      </p>
     </section>
 
     <section class="kits reveal">
@@ -173,13 +263,13 @@ onMounted(() => {
           <h3>{{ kit.name }}</h3>
           <p class="kit-line">{{ kit.line }}</p>
           <ul class="kit-items">
-            <li v-for="id in kit.products" :key="id">
-              <img :src="findProduct(id).image" :alt="findProduct(id).imageAlt" loading="lazy" />
+            <li v-for="code in kit.products" :key="code">
+              <img :src="kitImage(code)" :alt="findCard(code)?.imageAlt ?? code" loading="lazy" />
             </li>
           </ul>
           <div class="kit-foot">
             <span class="kit-sum">
-              {{ kit.items }}，合计
+              {{ kit.items }}，参考合计
               <b class="price num">¥{{ yuan(kit.total) }}</b>
             </span>
             <button class="btn primary sm" type="button" @click="addKit(kit.products)">
@@ -190,24 +280,24 @@ onMounted(() => {
       </ul>
     </section>
 
-    <section class="brands reveal">
+    <section v-if="shops.length" class="brands reveal">
       <header class="sec-head">
         <div>
-          <h2>入驻品牌</h2>
+          <h2>入驻店铺</h2>
           <p>资质与检验报告已备案，可在店铺页查验</p>
         </div>
-        <RouterLink to="/shop/brand/sh-haiwu" class="floor-more">
-          全部品牌 <Icon name="arrow-right" :size="14" />
+        <RouterLink v-if="shops.length === 1" :to="`/shop/brand/${shops[0].id}`" class="floor-more">
+          进入店铺 <Icon name="arrow-right" :size="14" />
         </RouterLink>
       </header>
       <ul class="brand-grid">
-        <li v-for="b in brands" :key="b.shopId">
-          <RouterLink :to="`/shop/brand/${b.shopId}`" class="brand-cell">
-            <img :src="b.image" :alt="b.imageAlt" loading="lazy" />
-            <span class="brand-tag">{{ b.tag }}</span>
+        <li v-for="(s, i) in shops" :key="s.id">
+          <RouterLink :to="`/shop/brand/${s.id}`" class="brand-cell">
+            <img :src="sceneFor(i)" :alt="`${s.displayName} 场景图`" loading="lazy" />
+            <span class="brand-tag">{{ s.shopType === 'self' ? '自营' : '入驻' }}</span>
             <span class="brand-copy">
-              <strong>{{ b.name }}</strong>
-              <em>{{ b.line }}</em>
+              <strong>{{ s.displayName }}</strong>
+              <em>{{ s.tagline }}</em>
             </span>
           </RouterLink>
         </li>
@@ -225,7 +315,7 @@ onMounted(() => {
         </RouterLink>
       </header>
 
-      <div v-if="loading" class="feed-grid" aria-busy="true">
+      <div v-if="feedLoading" class="feed-grid" aria-busy="true">
         <div v-for="n in 8" :key="n" class="skel-card">
           <div class="skeleton skel-media"></div>
           <div class="skel-lines">
@@ -236,15 +326,17 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-else class="feed-grid">
+      <div v-else-if="feed.length" class="feed-grid">
         <ProductCard v-for="p in feed" :key="p.id" :product="p" />
       </div>
 
+      <p v-else class="feed-empty">暂无推荐商品。</p>
+
       <p class="feed-foot">
-        <button v-if="!feedEnd" class="btn ghost" type="button" :disabled="loading" @click="loadMore">
-          加载更多
+        <button v-if="!feedEnd" class="btn ghost" type="button" :disabled="feedMore" @click="loadMore">
+          {{ feedMore ? '加载中…' : '加载更多' }}
         </button>
-        <span v-else>已经到底，示例共 {{ products.length }} 个 SKU</span>
+        <span v-else>已经到底，共 {{ feed.length }} 件在售商品</span>
       </p>
     </section>
   </div>
@@ -258,6 +350,23 @@ onMounted(() => {
   /* 横向滚动轨道的 min-content 会把整页撑宽，这里切断自动最小尺寸 */
   > * {
     min-width: 0;
+  }
+}
+
+.home-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--trade);
+  font-size: 12.5px;
+
+  .lnk {
+    border: 0;
+    background: none;
+    color: var(--brand);
+    font-size: 12.5px;
+    text-decoration: underline;
+    cursor: pointer;
   }
 }
 
@@ -324,30 +433,27 @@ onMounted(() => {
   padding: 6px 0;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
+}
 
-  button {
-    display: grid;
-    justify-items: center;
-    gap: 3px;
-    padding: 6px 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--ink-2);
-    font-size: 11px;
-    cursor: pointer;
+.shortcut {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 6px 0;
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  font-size: 11px;
+
+  :deep(svg) {
+    color: var(--ink-3);
+  }
+
+  &:hover {
+    background: var(--brand-tint);
+    color: var(--brand);
 
     :deep(svg) {
-      color: var(--ink-3);
-    }
-
-    &:hover {
-      background: var(--brand-tint);
       color: var(--brand);
-
-      :deep(svg) {
-        color: var(--brand);
-      }
     }
   }
 }
@@ -509,6 +615,16 @@ onMounted(() => {
   &.two {
     grid-template-columns: 1fr repeat(3, 1fr);
   }
+
+  &[aria-busy='true'] {
+    opacity: 0.55;
+  }
+}
+
+.floor-empty {
+  margin-top: 10px;
+  color: var(--ink-3);
+  font-size: 12.5px;
 }
 
 .promo {
@@ -609,7 +725,6 @@ onMounted(() => {
   scrollbar-width: thin;
   scrollbar-color: var(--line-2) transparent;
 
-  // 横向轨道滚动条：细轨道 + 胶囊滑块，跟随主题色
   &::-webkit-scrollbar {
     height: 6px;
   }
@@ -776,6 +891,13 @@ onMounted(() => {
   grid-template-columns: repeat(5, 1fr);
   gap: 14px;
   align-items: start;
+}
+
+.feed-empty {
+  padding: 30px 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  text-align: center;
 }
 
 .skel-card {

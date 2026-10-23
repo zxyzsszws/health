@@ -5,6 +5,7 @@ import BrandLogo from '@/components/BrandLogo.vue';
 import Icon from '@/components/Icon.vue';
 import heroImg from '@/assets/images/banner-tcm-wellness.jpg';
 import { maskPhone } from '@/utils/format';
+import { useConfigStore } from '@/stores/config';
 import { useUserStore } from '@/stores/user';
 import { sendVerificationCode } from '@/api/auth';
 import { errorMessage, ApiError } from '@/api/http';
@@ -19,6 +20,14 @@ type Mode = 'code' | 'password';
 const route = useRoute();
 const router = useRouter();
 const user = useUserStore();
+const config = useConfigStore();
+
+/** 登录页在 BlankLayout 下，不经过 DefaultLayout 的 `ensureLoaded`，这里自己拉一次（失败退回默认值）。 */
+void config.ensureLoaded();
+/** 包邮门槛来自 SYS_CONFIG（§8.2），不在文案里写死 199。 */
+const freeShippingText = computed(() =>
+  config.loaded ? `自营仓满 ${config.freeShippingThreshold} 元包邮` : '自营仓满额包邮'
+);
 
 const isRegister = computed(() => route.query.mode === 'register');
 const redirect = computed(() => (typeof route.query.redirect === 'string' ? route.query.redirect : '/user'));
@@ -154,7 +163,7 @@ async function signOut() {
           </li>
           <li>
             <Icon name="truck" :size="15" />
-            <span>自营仓满 199 包邮，批次检测报告随单</span>
+            <span>{{ freeShippingText }}，批次检测报告随单</span>
           </li>
         </ul>
         <p class="pitch-note">演示环境不发送真实短信，验证码打印在 haiwu-user 服务日志里（[DEV-CODE]）。</p>

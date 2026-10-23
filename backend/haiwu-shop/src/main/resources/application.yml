@@ -11,6 +11,14 @@ spring:
       config:
         import-check:
           enabled: false
+    openfeign:
+      client:
+        config:
+          default:
+            # §5.1 定稿超时：connect 2s / read 3s。重试不配，保持 Feign 默认 NEVER_RETRY——
+            # 写接口（扣积分、发成长值）任何情况下不得重试，重试交给状态机与补偿任务。
+            connect-timeout: 2000
+            read-timeout: 3000
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/haiwu_shop?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
@@ -39,6 +47,16 @@ mybatis-plus:
       logic-delete-field: deletedAt
       logic-delete-value: NOW()
       logic-not-delete-value: "null"
+
+# §5.1：内部接口 X-Internal-Token 校验，缺失或不匹配 → HTTP 403 + code 403。
+# 取值必须与 haiwu-user 侧同一配置项一致（本地都取 HAIWU_INTERNAL_TOKEN），否则 shop → user 全部被拒。
+haiwu:
+  internal:
+    token: ${HAIWU_INTERNAL_TOKEN:haiwu-dev-internal-token}
+  mock-pay:
+    # §4.2.12：mock-notify 仅开发/联调可用。默认 true 方便本地实走支付链路，
+    # 生产部署必须显式置 false，否则任何登录用户都能把自己的待支付订单「付」掉。
+    enabled: ${HAIWU_MOCK_PAY_ENABLED:true}
 
 management:
   endpoints:

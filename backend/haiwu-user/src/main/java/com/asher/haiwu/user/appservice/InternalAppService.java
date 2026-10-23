@@ -180,6 +180,16 @@ public class InternalAppService {
     }
 
     /**
+     * #1 积分余额只读（结算预览用）。
+     *
+     * <p>与 {@link #changePoints} 的区别是**完全不写**：预览是纯计算接口，不能借写接口取数。
+     * 用户不存在报 {@code 404}——调用方是已登录用户，查不到说明账号被物理删了，属于异常。
+     */
+    public PointBalanceVO pointBalance(Long userId) {
+        return balance(userId, false);
+    }
+
+    /**
      * 当前余额快照。
      *
      * <p>读的是**已提交**的行：本方法在事务内被调用，返回的是自己刚写的值（REPEATABLE READ 下

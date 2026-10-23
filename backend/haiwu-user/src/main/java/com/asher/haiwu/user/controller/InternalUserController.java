@@ -60,6 +60,11 @@ public class InternalUserController {
         return ApiResponse.ok(internalAppService.changePoints(request));
     }
 
+    @GetMapping("/internal/v1/points/{userId}/balance")
+    public ApiResponse<PointBalanceVO> pointBalance(@PathVariable("userId") Long userId) {
+        return ApiResponse.ok(internalAppService.pointBalance(userId));
+    }
+
     @PostMapping("/internal/v1/growth/grant")
     public ApiResponse<PointBalanceVO> grantGrowth(@Valid @RequestBody GrowthGrantRequest request) {
         return ApiResponse.ok(internalAppService.grantGrowth(request));

@@ -5,7 +5,7 @@ import Icon from '@/components/Icon.vue';
 import BaseChart from '@/components/Charts/BaseChart.vue';
 import ProductCard from '@/components/ProductCard.vue';
 import { captureSteps, history, latestAnalysis } from '@/api/ai';
-import { findProduct } from '@/api/shop';
+import { useCards } from '@/composables/useCards';
 import { useCartStore } from '@/stores/cart';
 import { useUserStore } from '@/stores/user';
 
@@ -32,7 +32,16 @@ const features = computed(() => [
   { label: '舌下络脉', value: latestAnalysis.sublingualVein },
 ]);
 
-const recommended = ['sku-chenpu', 'sku-reishi', 'sku-footbath'];
+const recommended = ref(['sku-chenpu', 'sku-reishi', 'sku-footbath']);
+// 选品规则仍是前端本地的，但卡片必须用后端下发的真实 ProductCardVO（才有 skuId 可加购）
+const { cards: recommendedCards } = useCards(recommended);
+
+async function addAllRecommended() {
+  for (const c of recommendedCards.value) {
+    const ok = await cart.add(c.skuId);
+    if (ok) cart.notify(`${c.name} 已加入购物车`);
+  }
+}
 
 const radarOption = computed(() => {
   void user.theme;
@@ -266,12 +275,12 @@ onBeforeUnmount(() => {
         <section class="card recs">
           <header class="card-head">
             <h2>按此体质搭配</h2>
-            <button class="btn primary sm" type="button" @click="recommended.forEach((id) => cart.add(findProduct(id)))">
+            <button class="btn primary sm" type="button" @click="addAllRecommended">
               <Icon name="cart-simple" :size="14" />全部加入购物车
             </button>
           </header>
           <div class="rec-grid">
-            <ProductCard v-for="id in recommended" :key="id" :product="findProduct(id)" />
+            <ProductCard v-for="c in recommendedCards" :key="c.id" :product="c" />
           </div>
         </section>
       </div>
