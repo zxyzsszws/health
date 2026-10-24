@@ -31,6 +31,7 @@ public class ProductCardVO {
     private Integer reviewCount;
     private List<String> tagNames;
     private Long mainImageFileId;
+    private String mainImageUrl;
     private String imageAlt;
     private Boolean freeShipping;
     private Integer shipHours;

@@ -36,6 +36,8 @@ public class GatewayAuthProperties {
         "POST:/api/v1/user/auth/refresh",
         "GET:/api/v1/user/sys-config/public",
         "GET:/api/v1/user/region/**",
+        "GET:/api/v1/user/media/*",
+        "GET:/api/v1/shop/media/*",
         // 注意 ** 在 WhitelistMatcher 里展开为 .*，而 * 只匹配单段——`/product/**` 不覆盖
         // `/product` 本身（商品列表页），所以裸路径必须单列一条。
         "GET:/api/v1/shop/product",
@@ -47,6 +49,7 @@ public class GatewayAuthProperties {
         "GET:/api/v1/shop/product-category/tree",
         "GET:/api/v1/community/community-post",
         "GET:/api/v1/community/community-post/*",
+        "GET:/api/v1/community/community-post/*/comments",
         "GET:/api/v1/community/community-topic",
         "GET:/api/v1/community/post-comment",
         "POST:/api/v1/shop/payment/notify",

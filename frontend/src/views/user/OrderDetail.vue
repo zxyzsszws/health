@@ -251,8 +251,8 @@ const itemsTotal = computed(() =>
   (order.value?.items ?? []).reduce((s, it) => s + num(it.unitPrice) * it.quantity, 0)
 );
 
-function itemImage(skuCode: string | null, imageAlt: string) {
-  return imageFor(skuCode, imageAlt);
+function itemImage(skuCode: string | null, imageAlt: string, fileId?: string | null) {
+  return imageFor(skuCode, imageAlt, fileId);
 }
 </script>
 
@@ -360,7 +360,7 @@ function itemImage(skuCode: string | null, imageAlt: string) {
                 :to="`/shop/product/${it.productId}`"
                 :aria-label="`查看 ${it.name}`"
               >
-                <img :src="itemImage(it.skuCode, it.imageAlt)" :alt="it.imageAlt" loading="lazy" />
+                <img :src="itemImage(it.skuCode, it.imageAlt, it.coverFileId)" :alt="it.imageAlt" loading="lazy" />
               </RouterLink>
               <span class="g-text">
                 <RouterLink class="g-link" :to="`/shop/product/${it.productId}`">

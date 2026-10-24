@@ -6,6 +6,7 @@ import com.asher.haiwu.client.dto.GrowthGrantRequest;
 import com.asher.haiwu.client.dto.PointBalanceVO;
 import com.asher.haiwu.client.dto.PointsChangeRequest;
 import com.asher.haiwu.client.dto.UserAvailabilityVO;
+import com.asher.haiwu.client.dto.UserBasicsVO;
 import com.asher.haiwu.client.dto.UserBriefVO;
 import com.asher.haiwu.common.api.ApiResponse;
 import com.asher.haiwu.user.appservice.AddressAppService;
@@ -68,5 +69,14 @@ public class InternalUserController {
     @PostMapping("/internal/v1/growth/grant")
     public ApiResponse<PointBalanceVO> grantGrowth(@Valid @RequestBody GrowthGrantRequest request) {
         return ApiResponse.ok(internalAppService.grantGrowth(request));
+    }
+
+    /**
+     * #7 健康域取建档默认 {@code gender} 与年龄派生所需的 {@code birthDate}（§5.2）。
+     * 用户不存在时 {@code data} 为 {@code null}——调用方按「无默认值」降级。
+     */
+    @GetMapping("/internal/v1/users/{userId}/basics")
+    public ApiResponse<UserBasicsVO> userBasics(@PathVariable("userId") Long userId) {
+        return ApiResponse.ok(internalAppService.userBasics(userId));
     }
 }

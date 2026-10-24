@@ -84,6 +84,12 @@ public class GlobalExceptionHandler {
         return ApiResponse.fail(ErrorCode.BAD_REQUEST);
     }
 
+    @ExceptionHandler({org.springframework.web.multipart.MaxUploadSizeExceededException.class,
+        org.springframework.web.multipart.support.MissingServletRequestPartException.class})
+    public ApiResponse<Void> handleMultipart(Exception ex) {
+        return ApiResponse.fail(ErrorCode.BAD_REQUEST.getCode(), "请选择 JPEG/PNG 文件，最大 5 MiB");
+    }
+
     @ExceptionHandler(Exception.class)
     public ApiResponse<Void> handleOther(Exception ex) {
         log.error("unhandled exception", ex);

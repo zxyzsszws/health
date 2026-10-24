@@ -5,6 +5,7 @@ import com.asher.haiwu.client.dto.GrowthGrantRequest;
 import com.asher.haiwu.client.dto.PointBalanceVO;
 import com.asher.haiwu.client.dto.PointsChangeRequest;
 import com.asher.haiwu.client.dto.UserAvailabilityVO;
+import com.asher.haiwu.client.dto.UserBasicsVO;
 import com.asher.haiwu.client.dto.UserBriefVO;
 import com.asher.haiwu.common.api.ApiResponse;
 import java.util.List;
@@ -59,4 +60,15 @@ public interface UserClient {
     /** #1 成长值只增不减；重复调用靠 bizKey 幂等 */
     @PostMapping("/internal/v1/growth/grant")
     ApiResponse<PointBalanceVO> grantGrowth(@RequestBody GrowthGrantRequest request);
+
+    /**
+     * #7 健康域取档案默认值（{@code gender}）与年龄派生所需的 {@code birthDate}。
+     *
+     * <p>P3 新增边，只读、单用户。§5.2 的矩阵是封闭清单，其扩边流程是「先改路线文档再改代码」，
+     * 本方法按该流程登记为 #7——不是因为需要一份用户资料，而是因为 §4.3.1 的两个派生字段
+     * （{@code age}、建档默认 {@code gender}）在 {@code haiwu_health} 库里无源可查，而跨库直读
+     * 是铁律禁止的。用户不存在时 {@code data} 为 {@code null}，调用方按「无默认值」降级。
+     */
+    @GetMapping("/internal/v1/users/{userId}/basics")
+    ApiResponse<UserBasicsVO> userBasics(@PathVariable("userId") Long userId);
 }

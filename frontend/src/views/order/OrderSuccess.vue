@@ -303,7 +303,7 @@ const nextRows = [
         <ul class="items">
           <li v-for="i in order.items" :key="i.skuId" class="item">
             <RouterLink :to="`/shop/product/${i.productId}`" class="i-img">
-              <img :src="imageFor(i.skuCode, i.imageAlt)" :alt="i.imageAlt || i.name" loading="lazy" />
+              <img :src="imageFor(i.skuCode, i.imageAlt, i.coverFileId)" :alt="i.imageAlt || i.name" loading="lazy" />
             </RouterLink>
             <div class="i-info">
               <h3>

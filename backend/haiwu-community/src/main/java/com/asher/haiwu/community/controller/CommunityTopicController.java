@@ -1,6 +1,10 @@
 package com.asher.haiwu.community.controller;
 
-import com.asher.haiwu.community.service.CommunityTopicService;
+import com.asher.haiwu.community.appservice.CommunityPostAppService;
+import com.asher.haiwu.community.vo.CommunityViews.Topic;
+import com.asher.haiwu.common.api.ApiResponse;
+import java.util.List;
+import org.springframework.web.bind.annotation.GetMapping;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -13,5 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class CommunityTopicController {
 
-    private final CommunityTopicService undefinedService;
+    private final CommunityPostAppService app;
+
+    @GetMapping
+    public ApiResponse<List<Topic>> topics() { return ApiResponse.ok(app.topics()); }
 }

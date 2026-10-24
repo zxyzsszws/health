@@ -229,7 +229,7 @@ const activeLabel = computed(() => TABS.find((t) => t.key === active.value)?.lab
 
 /** 列表项没有 `skuCode`（只有 `coverFileId` + `imageAlt`），按 alt 反查本地素材。 */
 function itemImage(it: OrderCardItemVO) {
-  return imageFor(null, it.imageAlt);
+  return imageFor(null, it.imageAlt, it.coverFileId);
 }
 </script>
 

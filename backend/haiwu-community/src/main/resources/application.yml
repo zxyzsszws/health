@@ -45,3 +45,15 @@ management:
     web:
       exposure:
         include: health,info
+
+haiwu:
+  internal:
+    token: ${HAIWU_INTERNAL_TOKEN:haiwu-dev-internal-token}
+  community:
+    # 与公开 SYS_CONFIG 种子同步；不跨 schema 查询配置（沿用 P1/P3 方式）。
+    banned-claims-enabled: ${COMMUNITY_BANNED_CLAIMS_ENABLED:true}
+    tag-max: ${COMMUNITY_TAG_MAX:5}
+
+spring.cloud.openfeign.client.config.default:
+  connectTimeout: 2000
+  readTimeout: 3000

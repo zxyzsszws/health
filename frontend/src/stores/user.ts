@@ -37,6 +37,23 @@ export const useUserStore = defineStore('user', () => {
   const growthValue = computed(() => profile.value?.growthValue ?? 0);
   const account = computed(() => profile.value?.phone ?? '');
   const userId = computed(() => profile.value?.id ?? '');
+  /** 启用角色编码（§2.6）。未登录为空数组，`hasRole` 对空数组恒 false。 */
+  const roles = computed<string[]>(() => profile.value?.roles ?? []);
+  /** 角色展开后的权限编码，只用于置灰/隐藏入口，不是安全边界。 */
+  const permissions = computed<string[]>(() => profile.value?.permissions ?? []);
+
+  /** 任一角色命中即 true；未登录恒 false。 */
+  function hasRole(...required: string[]): boolean {
+    if (required.length === 0) return true;
+    return required.some((role) => roles.value.includes(role));
+  }
+
+  /** 任一权限命中即 true；`*` 是 ADMIN 的通配，由服务端下发，这里照样识别。 */
+  function hasPermission(...required: string[]): boolean {
+    if (required.length === 0) return true;
+    if (permissions.value.includes("*")) return true;
+    return required.some((permission) => permissions.value.includes(permission));
+  }
 
   function toggleTheme() {
     theme.value = theme.value === 'dark' ? 'light' : 'dark';
@@ -130,6 +147,10 @@ export const useUserStore = defineStore('user', () => {
     growthValue,
     account,
     userId,
+    roles,
+    permissions,
+    hasRole,
+    hasPermission,
     toggleTheme,
     hydrate,
     ensureHydrated,

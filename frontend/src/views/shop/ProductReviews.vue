@@ -42,7 +42,7 @@ watch(id, () => void load(), { immediate: true });
 useReveal();
 
 const image = computed(() =>
-  detail.value ? imageFor(detail.value.skuCode, detail.value.imageAlt) : ''
+  detail.value ? imageFor(detail.value.skuCode, detail.value.imageAlt, detail.value.mainImageFileId) : ''
 );
 
 /* ---------- 标签（真实数据；`sentiment` 已改为 positive/neutral/negative） ---------- */

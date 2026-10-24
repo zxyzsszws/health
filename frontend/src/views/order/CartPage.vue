@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/api/http';
 /**
  * 购物车（§4.4 `GET/POST/PUT/DELETE /shop/cart-item`）。
  *
@@ -84,12 +85,15 @@ function shopTag(type: string) {
 }
 
 function lineImage(line: CartLineVO) {
-  return imageFor(line.skuCode, line.imageAlt);
+  return imageFor(line.skuCode, line.imageAlt, line.mainImageFileId);
 }
 
-function moveToFavorite(line: CartLineVO) {
-  // §7 #2：v1.5 无收藏表，接口返回 8208；不删除购物车行，避免「移走但没存下」
-  cart.notify(`${line.name} 收藏功能本期未开通（8208）`);
+async function moveToFavorite(line: CartLineVO) {
+  try {
+    const { setFavorite } = await import('@/api/community');
+    await setFavorite('product', line.productId, true);
+    cart.notify(`${line.name} 已收藏，购物车条目保留`);
+  } catch (e) { cart.notify(errorMessage(e)); }
 }
 
 function goCheckout() {
@@ -273,7 +277,7 @@ function goLogin() {
                       <button
                         type="button"
                         class="icon-btn"
-                        :aria-label="`把 ${l.name} 移入收藏`"
+                        :aria-label="`收藏 ${l.name}（保留购物车）`"
                         @click="moveToFavorite(l)"
                       >
                         <Icon name="star" :size="16" />

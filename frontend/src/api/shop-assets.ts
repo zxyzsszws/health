@@ -73,7 +73,8 @@ const IMAGE_BY_ALT: Record<string, string> = {
 const FALLBACK = bannerTcm;
 
 /** 按 `skuCode` 取图；未知编码回落到 `imageAlt` 反查，再回落到通用图。 */
-export function imageFor(skuCode: string | null | undefined, imageAlt?: string | null): string {
+export function imageFor(skuCode: string | null | undefined, imageAlt?: string | null, fileId?: string | null): string {
+  if (fileId && fileId !== '0') return `/api/v1/shop/media/${fileId}`;
   if (skuCode && IMAGE_BY_SKU[skuCode]) return IMAGE_BY_SKU[skuCode];
   if (imageAlt && IMAGE_BY_ALT[imageAlt]) return IMAGE_BY_ALT[imageAlt];
   return FALLBACK;

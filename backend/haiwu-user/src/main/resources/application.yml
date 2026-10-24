@@ -28,6 +28,10 @@ spring:
   flyway:
     # 迁移脚本随 mysql/init 拆成 5 库后落到 classpath:db/migration，届时打开
     enabled: false
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
 
 mybatis-plus:
   configuration:
@@ -44,6 +48,12 @@ mybatis-plus:
 # §5.1：内部接口 X-Internal-Token 校验，缺失或不匹配 → HTTP 403 + code 403。
 # 验证码与令牌有效期按 §2.1/§2.5 定稿值。
 haiwu:
+  media:
+    enabled: ${HAIWU_MEDIA_ENABLED:false}
+    endpoint: ${S3_ENDPOINT:http://127.0.0.1:9000}
+    bucket: ${S3_BUCKET:haiwu-media}
+    access-key: ${S3_ACCESS_KEY:}
+    secret-key: ${S3_SECRET_KEY:}
   auth:
     jwt-secret: ${HAIWU_JWT_SECRET:haiwu-dev-only-jwt-secret-change-me-in-nacos-0123456789}
     access-token-ttl: 30m

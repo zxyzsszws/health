@@ -5,6 +5,8 @@ import { imageFor } from '@/api/shop-assets';
 import { useCartStore } from '@/stores/cart';
 import { compactCount, num, yuan } from '@/utils/format';
 import type { ProductCardVO } from '@/types/shop-api';
+import { setFavorite } from '@/api/community';
+import { errorMessage } from '@/api/http';
 
 /**
  * 商品卡片（API接口文档.md §4.2.1）。
@@ -18,8 +20,16 @@ const props = defineProps<{ product: ProductCardVO; wide?: boolean; compact?: bo
 const cart = useCartStore();
 const liked = ref(false);
 const adding = ref(false);
+const savingFavorite = ref(false);
+async function favorite() {
+  if (savingFavorite.value) return;
+  savingFavorite.value = true;
+  try { await setFavorite('product', props.product.id, !liked.value); liked.value = !liked.value; cart.notify(liked.value ? '已收藏' : '已取消收藏'); }
+  catch (e) { cart.notify(errorMessage(e)); }
+  finally { savingFavorite.value = false; }
+}
 
-const image = computed(() => imageFor(props.product.skuCode, props.product.imageAlt));
+const image = computed(() => props.product.mainImageUrl || imageFor(props.product.skuCode, props.product.imageAlt));
 const price = computed(() => num(props.product.price));
 const listPrice = computed(() => num(props.product.listPrice));
 const saving = computed(() => (listPrice.value > price.value ? listPrice.value - price.value : 0));
@@ -49,7 +59,8 @@ async function addToCart() {
       type="button"
       :class="{ on: liked }"
       :aria-label="liked ? '取消收藏' : '收藏'"
-      @click="liked = !liked"
+      :disabled="savingFavorite"
+      @click="favorite"
     >
       <Icon name="star" :size="14" :weight="liked ? 'fill' : 'regular'" />
     </button>

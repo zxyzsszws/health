@@ -51,6 +51,12 @@ mybatis-plus:
 # §5.1：内部接口 X-Internal-Token 校验，缺失或不匹配 → HTTP 403 + code 403。
 # 取值必须与 haiwu-user 侧同一配置项一致（本地都取 HAIWU_INTERNAL_TOKEN），否则 shop → user 全部被拒。
 haiwu:
+  media:
+    enabled: ${HAIWU_MEDIA_ENABLED:false}
+    endpoint: ${S3_ENDPOINT:http://127.0.0.1:9000}
+    bucket: ${S3_BUCKET:haiwu-media}
+    access-key: ${S3_ACCESS_KEY:}
+    secret-key: ${S3_SECRET_KEY:}
   internal:
     token: ${HAIWU_INTERNAL_TOKEN:haiwu-dev-internal-token}
   mock-pay:

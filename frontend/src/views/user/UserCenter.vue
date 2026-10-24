@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import { http, errorMessage } from '@/api/http';
+import * as authApi from '@/api/auth';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import { useUserStore } from '@/stores/user';
@@ -10,6 +12,23 @@ useReveal();
 const route = useRoute();
 const router = useRouter();
 const user = useUserStore();
+const uploading = ref(false);
+const uploadError = ref('');
+async function uploadAvatar(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  uploadError.value = '';
+  if (file.size > 5 * 1024 * 1024) { uploadError.value = '头像不能超过 5 MiB'; input.value = ''; return; }
+  uploading.value = true;
+  try {
+    const form = new FormData();
+    form.append('file', file);
+    await http.post('/v1/user/media/avatar', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+    user.applyProfile(await authApi.me());
+  } catch (error) { uploadError.value = errorMessage(error); }
+  finally { uploading.value = false; input.value = ''; }
+}
 
 const firstChar = computed(() => (user.nickname || user.account || '海').charAt(0));
 const childTitle = computed(() => (route.meta.title as string) || '账户总览');
@@ -85,7 +104,7 @@ async function logout() {
 
     <header class="uc-head card reveal">
       <div class="id">
-        <span class="avatar" aria-hidden="true">{{ firstChar }}</span>
+        <span class="avatar" aria-hidden="true"><img v-if="user.profile?.avatarUrl" :src="user.profile.avatarUrl" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" /><template v-else>{{ firstChar }}</template></span>
         <div class="id-main">
           <p class="nick">{{ user.nickname }}</p>
           <div class="id-meta">
@@ -96,6 +115,8 @@ async function logout() {
         </div>
       </div>
       <div class="head-right">
+        <label class="btn ghost sm">{{ uploading ? '正在上传…' : '更换头像' }}<input type="file" accept="image/jpeg,image/png" :disabled="uploading" style="display:none" @change="uploadAvatar" /></label>
+        <p v-if="uploadError" role="alert">{{ uploadError }}</p>
         <button class="btn ghost sm" type="button" @click="logout">退出登录</button>
         <p class="muted">退出后需重新验证手机号才能查看账号数据</p>
       </div>

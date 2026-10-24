@@ -34,6 +34,12 @@ const router = createRouter({
         ...health,
         ...ai,
         ...community,
+        {
+          path: '/403',
+          name: 'forbidden',
+          component: () => import('@/views/auth/ForbiddenView.vue'),
+          meta: { title: '无权访问' },
+        },
         { path: '/:pathMatch(.*)*', redirect: '/shop' },
       ],
     },
@@ -47,6 +53,19 @@ router.beforeEach(async (to) => {
   await user.ensureHydrated();
   if (to.matched.some((r) => r.meta.auth) && !user.loggedIn) {
     return { name: 'login', query: { redirect: to.fullPath } };
+  }
+  // 角色/权限门禁（§2.7）：取匹配链上最近一条声明了要求的记录。
+  // 子路由不重复声明时继承父级，声明了则覆盖父级——与 vue-router 的 meta 合并顺序一致。
+  const gate = [...to.matched].reverse().find((r) => r.meta.roles || r.meta.permissions);
+  if (gate) {
+    const roles = gate.meta.roles ?? [];
+    const permissions = gate.meta.permissions ?? [];
+    const roleOk = roles.length === 0 || user.hasRole(...roles);
+    const permissionOk = permissions.length === 0 || user.hasPermission(...permissions);
+    if (!roleOk || !permissionOk) {
+      // 不回 404 也不跳首页：403 是「这类人不该来这里」，与「路径不存在」语义不同
+      return { name: 'forbidden', query: { from: to.fullPath } };
+    }
   }
   return true;
 });

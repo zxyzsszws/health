@@ -7,6 +7,7 @@ import com.asher.haiwu.shop.dto.PaymentNotifyRequest;
 import com.asher.haiwu.shop.dto.PrepayRequest;
 import com.asher.haiwu.shop.vo.PaymentStatusVO;
 import com.asher.haiwu.shop.vo.PrepayVO;
+import com.asher.haiwu.web.auth.RequiresPermission;
 import com.asher.haiwu.web.context.UserContextInterceptor;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,7 @@ public class PaymentController {
     private final PaymentAppService paymentAppService;
 
     @PostMapping("/prepay")
+    @RequiresPermission("shop:payment:prepay")
     public ApiResponse<PrepayVO> prepay(@Valid @RequestBody PrepayRequest request) {
         return ApiResponse.ok(paymentAppService.prepay(
             UserContextInterceptor.current().requireUserId(), request));
@@ -39,6 +41,7 @@ public class PaymentController {
 
     /** 支付状态轮询；无支付记录时 {@code data: null}（不报错）。 */
     @GetMapping("/{orderId}")
+    @RequiresPermission("shop:payment:view")
     public ApiResponse<PaymentStatusVO> status(@PathVariable Long orderId) {
         return ApiResponse.ok(paymentAppService.status(
             UserContextInterceptor.current().requireUserId(), orderId));
@@ -53,6 +56,7 @@ public class PaymentController {
 
     /** 模拟支付成功；{@code haiwu.mock-pay.enabled=false} 时等同接口不存在。 */
     @PostMapping("/mock-notify")
+    @RequiresPermission("shop:payment:mock")
     public ApiResponse<Void> mockNotify(@Valid @RequestBody MockNotifyRequest request) {
         paymentAppService.mockNotify(UserContextInterceptor.current().requireUserId(),
             request.getOrderId());

@@ -169,8 +169,8 @@ const buyGroups = computed(() =>
     .filter((g) => g.lines.length)
 );
 
-function lineImage(skuCode: string, imageAlt: string) {
-  return imageFor(skuCode, imageAlt);
+function lineImage(skuCode: string, imageAlt: string, fileId?: string | null) {
+  return imageFor(skuCode, imageAlt, fileId);
 }
 
 function shopTag(type: string) {
@@ -371,7 +371,7 @@ async function submit() {
               <ul class="g-lines">
                 <li v-for="l in g.lines" :key="l.skuId" class="g-line">
                   <RouterLink :to="`/shop/product/${l.productId}`" class="g-img">
-                    <img :src="lineImage(l.skuCode, l.imageAlt)" :alt="l.imageAlt || l.name" loading="lazy" />
+                    <img :src="lineImage(l.skuCode, l.imageAlt, l.mainImageFileId)" :alt="l.imageAlt || l.name" loading="lazy" />
                   </RouterLink>
                   <span class="g-info">
                     <strong>{{ l.name }}</strong>

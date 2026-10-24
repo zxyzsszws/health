@@ -29,6 +29,8 @@ public final class WhitelistMatcher {
     }
 
     public boolean matches(String method, String path) {
+        // mine 是本人接口，不能被公开详情的单段通配符意外放行。
+        if (path.equals("/api/v1/community/community-post/mine")) return false;
         return this.method.equalsIgnoreCase(method) && pathPattern.matcher(path).matches();
     }
 

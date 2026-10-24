@@ -1,5 +1,7 @@
 # 海屋筹 API 接口文档
 
+> **2026-10-24 媒体扩展（优先于下文历史 R12 降级）**：user/shop 的真实文件 ID、媒体路径、权限与私有桶规则见 [MinIO接入.md](MinIO接入.md)。新增 `POST /api/v1/user/media/avatar`、`GET /api/v1/user/media/{id}`、`GET /api/v1/shop/media/{id}`；后两者为 GET 白名单。媒体成功响应为图片二进制，不套 ApiResponse；不存在返回 HTTP 404。业务上传仍用统一响应，参数非法 `400`，权限不足 `403`。用户概要/资料新增 `avatarFileId`/`avatarUrl`，商品卡片新增 `mainImageUrl`、图集新增 `url`；购物车/订单可按非零文件 ID 读取 shop 媒体。旧 0 值兼容保留。§5.2 Feign 七条边不变，AI/社区降级不变。
+
 > 版本：**v1.5-contract-1.0**（对应 `docs/数据库设计v1.5.md`，29 表 / 455 列；验证码已迁 Redis）
 > 定位：前后端**唯一权威契约**。后端照本文实现，前端照本文切换真接口；与代码冲突时，以本文为准并修改代码。
 > 上游依据：`docs/后端技术方案.md`（版本基线）、`docs/数据库设计v1.5.md`（字段与枚举权威）、`docs/后端完整路线.md`（阶段划分与 Q1–Q5 决策）、`frontend/src/types/*`（前端现有形状）。
@@ -332,6 +334,15 @@ v1.5 **不接真实短信/邮件网关**，验证码通过日志输出，文档�
 
 `data` 与登录响应的 `user` 同形，另含 `loggedIn: true`（前端 store 字段名，R11 后由接口而非硬编码提供）。`401` 表示令牌无效。
 
+`user` 另含两个只读字段（§2.7）：
+
+| 字段 | 类型 | 说明 |
+| :-- | :-- | :-- |
+| `roles` | string[] | 启用角色编码，与 JWT `roles` claim 同源。前端 `meta.roles` 与菜单过滤据此判定 |
+| `permissions` | string[] | 角色展开后的权限编码（`<模块>:<资源>:<动作>`）。**只用于置灰/隐藏入口，不是安全边界**——真正的拦截在下游 `@RequiresPermission` |
+
+前端不解 JWT：解签名需要密钥，而前端拿不到也不该拿，所以角色必须由接口下发。
+
 ### 2.7 角色
 
 `ROLE` 种子四行：`USER` 普通用户 / `EXPERT` 入驻专家 / `OPERATION` 运营 / `ADMIN` 超级管理员。`role_code` 无 CHECK，取值由种子数据限定。
@@ -341,6 +352,27 @@ v1.5 **不接真实短信/邮件网关**，验证码通过日志输出，文档�
 | `USER` | 默认，注册即有 |
 | `EXPERT` | 唯一影响对外接口的角色：发布 `role='expert'` 评论需具备，否则 `4105`。角色数据由运维直接写库，**无授予接口** |
 | `OPERATION` / `ADMIN` | v1.5 **无任何后台接口**（审核、敏感词、上下架均走 SQL），标注未开通 |
+
+#### 2.7.1 权限判定（`@RequiresPermission`）
+
+v1.5 落地的是**运行时权限机制**，不是权限表：`ACCESS`/`ROLE_ACCESS` 仍按数据库设计 v1.5「只保留列、不建表」推迟到 v2，因为本期没有任何授予接口，建表只会得到一张没有写入方的空表。
+
+| 组成 | 位置 | 说明 |
+| :-- | :-- | :-- |
+| `@RequiresPermission("<模块>:<资源>:<动作>")` | `haiwu-common-web` `web.auth` | 标在控制器方法（或类）上，多个编码**任一满足**即放行 |
+| `PermissionCatalog` | 同上 | 角色 → 权限编码的**代码内静态表**。`ADMIN` 展开为通配 `*`；`EXPERT`/`OPERATION` 显式包含 `USER` 全集 |
+| `PermissionInterceptor` | 同上，注册于 `WebMvcConfig` | 在 `UserContextInterceptor` **之后**执行；角色来自 `X-User-Roles`，**不查库、不查 Redis** |
+
+四条判定规则：
+
+1. **未标注解 = 只要求登录态**。权限是显式白名单，不是「默认全放行后逐条收紧」。
+2. **fail-closed**：角色为空、编码不在目录、任何解析异常一律 `403`。权限判定没有「查不到就放过」的合理情形——与 `UserStatusCache` 的 fail-open 不同，那边放过只是少挡一个已禁用账号。
+3. **HTTP 200 + `code 403`**（R1）：下游服务的业务失败一律 HTTP 200，真实 401/403 只出现在网关。
+4. **`/internal/v1/**` 跳过**：内部接口的身份是 `X-Internal-Token`（§5.1），没有 `X-User-Roles`，用用户权限去卡它会把服务间调用全部打成 403。
+
+**没有 Redis 层**。权限由 `X-User-Roles`（网关注入、源自 JWT `roles` claim）现算，不落缓存：多一层缓存只会让「角色已改、权限未生效」的窗口变长，而现算的成本是几次哈希查找。这也规避了缓存不可用时「放行还是拒绝」的两难。
+
+v2 换成表驱动时，**控制器一行不用改**——只把 `PermissionCatalog` 的角色→编码解析换成 `ROLE_ACCESS` 查询即可。
 
 ---
 
@@ -481,7 +513,7 @@ v1.5 **不接真实短信/邮件网关**，验证码通过日志输出，文档�
 | :-- | :-- | :-- |
 | `gender` | `USER.gender` | int，CHECK `0/1/2` = 未知/男/女。**保持数字**（非布尔，R5） |
 | `phone` | `USER.phone` | **脱敏**展示位 |
-| `avatarFileId` | `USER.avatar_file_id` | v1.5 恒 `"0"`（R12），前端按 `userId` 走本地头像映射 |
+| `avatarFileId` | `USER.avatar_file_id` | 未上传为 `"0"`；上传后为真实字符串 ID，`avatarUrl` 为网关相对路径（媒体扩展） |
 | `levelCode` / `levelName` | `USER.level_code` + §3.1 阈值 | CHECK 无，白名单 `{BRONZE, SILVER, GOLD, PLATINUM}`（PLATINUM 为 v2 预留，v1.5 不产出）；`levelName` 中文，由 `level_*_growth` + `growthValue` 现算（§0.5 第 8 条） |
 | `status` | `USER.status` | 0 禁用 / 1 正常 |
 
@@ -648,7 +680,7 @@ v1.5 **不接真实短信/邮件网关**，验证码通过日志输出，文档�
 - `detailBlocks` 源 `PRODUCT.detail_blocks`；正文超 64KB 时改存 file-service → v1.5 不存在该服务，故 **v1.5 要求 `detail_blocks` 必须内联**，为空则前端不渲染详情段落。
 - `matching` 源 `PRODUCT.matching_json`，`constitution` 取值受 §1.7 九体质常量约束。`score` 是 int（0–100），**不是 decimal**。
 - ⚠ 前端 mock 的 `positiveRate`/`reviewCount`/`reviewTags` 是客户端算出来的（`reviewCount = round(sold×0.12) + 条数` 是假公式）。真接口：`positiveRate`/`reviewCount` 读 `PRODUCT` 统计列，`reviewTags` 读 `PRODUCT.review_tags_json`（运营预置），**评价列表本身未开通**（`8208`，§7 第 3 条）。前端必须删除那段假公式。
-- `image`（打包 URL）在前端是 `import` 常量。切换后：`mainImageFileId="0"` → 前端按 `skuCode` 查本地素材映射（R12）。
+- 媒体扩展后优先使用 `mainImageUrl` / 图集 `url`；`mainImageFileId="0"` 的历史数据继续按 `skuCode` 查本地素材映射。
 
 错误：`2001` 商品不存在；`2002` 已下架（`off_sale`）——**不是 404**，详情页需要展示「已下架」文案，响应 `data` 仍带商品概要。
 
@@ -1069,6 +1101,7 @@ GET 响应：
 ```
 
 - `adviceGroups[].groupCode` 白名单 `diet` `exercise` `acupoint` `routine` `other`（DB 无 CHECK，§1.9 已定），违反 `3302`；条目总数 ≤40，违反 `3303`。
+- **P3 自动生成方案的 `products` 恒 `[]`**：尚无「体质 → 商品」选品源。以下为已有商品引用的渲染契约，不代表自动推荐已上线。
 - `products[]` 源 `CARE_PLAN.products_json`，v1.5 **无 `kitId`**（套组在 v2）；`name`/`price` 由 shop 服务实时补（§5 `ShopClient`），商品已下架时 `name` 保留、`price` 取当前值、增 `offShelf: true`。
 - 一档案一份 active：`uk_active_per_profile`（生成列 `active_uk`），冲突 `3304`。
 - ⚠ 前端 `CarePlan.updatedAt` 语义是「方案更新日期」，DB 无此业务列 → 切换后用 `validFrom` + `createdAt`，前端类型删字段。
@@ -1115,7 +1148,7 @@ GET 响应：
 
 错误：`5001` 记录不存在（含非本人，统一 `5001` 不泄露他人数据存在性）。
 
-#### 4.4.2 问卷判定（异步）
+#### 4.4.2 问卷判定（受理态响应，P3 同步执行）
 
 | 方法 | 路径 | 说明 |
 | :-- | :-- | :-- |
@@ -1130,13 +1163,19 @@ GET 响应：
 {
   "recordId": "66",
   "questionnaireVersion": "1.0",
-  "answers": [ { "code": "QX1", "score": 4 }, { "code": "QX2", "score": 2 } ]
+  "answers": [
+    { "code": "QX1", "score": 4 }, { "code": "QY1", "score": 2 },
+    { "code": "QYU1", "score": 2 }, { "code": "QS1", "score": 3 },
+    { "code": "QR1", "score": 2 }, { "code": "QYIN1", "score": 2 },
+    { "code": "QXUE1", "score": 1 }, { "code": "QTE1", "score": 1 },
+    { "code": "QP1", "score": 4 }
+  ]
 }
 ```
 
-- 响应**立即返回**（网关 10s 超时红线，§1.1）：`{ "recordId": "66", "status": "analyzing", "progress": 25, "pollAfterMs": 800 }`。
+- 响应保持受理态快照：`{ "recordId": "66", "status": "analyzing", "progress": 25, "pollAfterMs": 800 }`。**P3 实际在请求内同步完成计分、结果落库与 health Feign 副作用后才返回，并非异步队列或立即返回**（仍受网关 10s 超时红线约束）。首次轮询通常已为 `analyzed/100`，50/75 中间进度不保证可观测。
 - 客户端随后轮询 `GET /api/v1/ai/tongue-record/{recordId}` 直到 `status ∈ {analyzed, failed}`。
-- 量表由 §3.1 的 `constitution_questionnaire_json` 下发（`GET /api/v1/user/sys-config/public`），`questionnaireVersion` 必须与量表 `version` 一致，否则 `5004`。
+- 量表由 §3.1 的 `constitution_questionnaire_json` 下发（`GET /api/v1/user/sys-config/public`），`questionnaireVersion` 必须与后端静态量表版本一致，否则 `5004`。**当前是 1.0 版 9 题演示量表（每体质 1 题），非完整临床量表**；后端使用 `QuestionnaireScale` 静态定义，不实时读 SYS_CONFIG，改配置须同步代码版本。
 - `answers[].code` 必须覆盖该版本量表全部题目，缺失 → `400`；`score` 必须在量表 `scale.min..max` 内。
 - 状态机：仅 `status='pending'` 或 `failed`（且 `retryCount < 3`）可执行；`analyzing` 中重复提交 → `5005`（不重跑，返回当前进度）；`analyzed` 后重复提交 → `5002`。
 
@@ -1157,7 +1196,7 @@ GET 响应：
     { "name": "血瘀质", "score": 18, "rank": 8 },
     { "name": "特禀质", "score": 10, "rank": 9 }
   ],
-  "confidence": "87.40",
+  "confidence": null,
   "tongueColor": null, "tongueShape": null, "coatingColor": null, "coatingThickness": null,
   "toothMark": null, "sublingualVein": null,
   "features": [], "causes": [ { "cause": "久坐少动", "evidence": "问卷 QX5" } ],
@@ -1170,11 +1209,11 @@ GET 响应：
 硬约束：
 - **量表版本没有独立列**：`TONGUE_ANALYSIS` 的全部 23 列里不存在 `questionnaire_version`，定稿用 **`engine_code='questionnaire'` + `engine_version=量表 version`** 承载（两列都是 `varchar`，语义天然契合），响应**不再单出 `questionnaireVersion` 字段**。前端提交的 `questionnaireVersion` 是入参，落库即 `engine_version`；**不为版本漂移加第 469 列**。
 - `constitutionScores` **必须恰好 9 个元素，顺序按 §1.7 常量**（不是按 `score` 排序！`rank` 才是名次字段，由服务端算）。前端雷达图顶点顺序与之一一对应，两边都不得自行排序（`数据库设计v1.5.md:249`）。`score` 是 int 0–100。
-- `confidence` 是 `decimal(5,2)` → 字符串 `"87.40"`（R4）；**为 `null` 时前端不显示置信度区块**（DB 列可空即为此设计）。
+- `confidence` 列保留 `decimal(5,2)`，但 **P3 问卷结果恒 `null`，没有置信度公式，不以得分冒充置信度**；前端不显示置信度区块。未来有生产者时非空值才按 R4 返回 decimal 字符串。
 - ⚠ **六个中文特征列（`tongueColor`/`tongueShape`/`coatingColor`/`coatingThickness`/`toothMark`/`sublingualVein`）v1.5 全部返回 `null`**——它们是图像识别产物，`TONGUE_ANALYSIS` 一个 CHECK 都没有，取值白名单（`淡白/淡红/红/绛` 等）只在后期识别能力接入时才有生产者。前端 `TongueAnalysis` 类型里这些字段的必填假设必须改为可空，报告页要处理空值态。
 - `features[]` 与 `causes[]` 源 `feature_json` / `cause_analysis`。形状：**`features: string[]`（特征描述短语）、`causes: [{cause, evidence}]`**，已同步进 `数据库设计v1.5.md` §1.9 的 JSON 约定表（v1.5 下 `features` 恒 `[]`、`causes` 由问卷判定函数产出）。
 - `suggestion varchar(512)`、`summary` 是 `text`。
-- 副作用（同一事务 + P5 后异步）：回写 `HEALTH_PROFILE.main_constitution` / `main_syndrome` / `constitution_source='questionnaire'` / `constitution_at`，并生成 `CARE_PLAN`（`source='ai_tongue'`，`status='active'`，旧 active 置 `archived`）。回写走 §5 的 `HealthClient` 内部接口。
+- 副作用：AI 本地事务仅写分析结果与记录状态；提交后在事务外依次调用 §5 `HealthClient.writebackConstitution` 回写 `HEALTH_PROFILE.main_constitution` / `main_syndrome` / `constitution_source='questionnaire'` / `constitution_at`，以及 `createCarePlan` 自动生成 `CARE_PLAN`（`source='ai_tongue'`，新 active、旧 active 归档由 health 自己的本地事务完成）。**两次 Feign 调用各自失败只记日志、不抛出、不回滚已落库的分析**；P3 无跨服务原子性或自动补偿保证。
 - 体质人群分布 → `8209`（无 `TONGUE_CONSTITUTION_SCORE` 表，报告页只展示本人 9 维）。
 
 ---
@@ -1188,6 +1227,8 @@ GET 响应：
 **可见帖铁律**：所有读接口只返回 `status='published' AND audit_status='approved'`（`04_community.sql:121` 注释原文）。作者查自己的草稿需要 `GET /community-post/mine`（登记于 §4.5.1）。
 
 #### 4.5.1 feed 与详情
+
+P4 网关增补：公开社区 GET 无 Authorization 时匿名放行；携带 Authorization 时必须验签、校验用户状态后注入用户上下文，供点赞/收藏态补全。非法/过期 token 返回 401，前端按统一续期机制处理。`mine` 不属于公开详情通配白名单。
 
 | 方法 | 路径 | 鉴权 | 说明 |
 | :-- | :-- | :-- | :-- |
@@ -1296,6 +1337,10 @@ feed 项：
 
 #### 4.5.4 点赞与收藏
 
+P4 落地增补：收藏列表项为 `{id,targetType,targetId,title,url,offShelf,mainImageFileId,priceSnapshot,favoritedPrice,currentPrice,createdAt}`；失效项保留。商品有效性复用 `productBrief`；店铺收藏复用既有 community → shop 第 4 条只读边，增补内部令牌保护的 `GET /internal/v1/shops/brief?shopIds=`（≤50），返回 `{shopId,name,mainImageFileId,offShelf}`。远程失败拒绝新收藏，已有列表保留引用。点赞状态响应为 `[{targetId,liked}]`，互动写成功 `data:null`。
+
+评论入参增补可选 `role='user'|'expert'`（默认普通评论）、`expertTitle` ≤64、`organization` ≤128；专家回答限顶层，`author` 由服务端派生。删除顶层评论同时软删子评论并清除 accepted 占位。
+
 | 方法 | 路径 | 请求 | 说明 |
 | :-- | :-- | :-- | :-- |
 | POST | `/api/v1/community/user-like` | `{targetType, targetId}` | 点赞，`uk_user_target` 幂等（重复视为成功） |
@@ -1332,16 +1377,17 @@ feed 项：
 
 ### 5.2 调用矩阵（封闭清单）
 
-跨域数据流就是路线 §3 登记的六条，**本表之外新增任何跨服务调用都需要先改路线文档再改代码**：
+跨域数据流就是路线 §3 登记的七条，**本表之外新增任何跨服务调用都需要先改路线文档再改代码**：
 
 | # | 调用方 → 被调方 | 用途 | 阶段 | 读写 | 一致性手段 |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1 | shop → user | 校验用户可用、取收货地址快照、扣减/回补积分与成长值 | P1、P2 | 读 + **写** | 见 §5.5 |
-| 2 | ai → health | 校验档案存在、回写 `main_constitution` | P3 | 读 + **写** | 幂等键 `analysisId` |
+| 2 | ai → health | 校验档案存在、回写 `main_constitution`、分析后生成调理方案 | P3 | 读 + **写** | 幂等键 `analysisId`；远程写在 AI 本地事务外，失败记日志 |
 | 3 | community → user | 帖子/评论作者昵称与署名 | P4 | 只读 | 本地 Caffeine 5 分钟 |
 | 4 | community → shop | 帖子关联商品卡片、收藏项的商品有效性与价格 | P4 | 只读（收藏写库前校验） | 下架只打标记不删数据 |
 | 5 | health → shop | 调理方案 `products_json` 渲染时校验商品 | P3 | 只读 | 失效项标注而非剔除 |
 | 6 | user → shop | 个人中心订单计数与各状态计数 | P2 | 只读 | 允许 60 秒陈旧（**已落地**，见 §5.4） |
+| 7 | health → user | `userBasics` 提供建档默认性别与年龄派生所需生日 | P3 | 只读 | 单用户读取；不存在返回 `data:null`，调用失败按无默认值降级 |
 
 **没有 `AiClient`**：AI 域不被任何服务调用（它的产物经 #2 单向回写健康域）。`haiwu-api-client` 保持四个接口，不要为了对称再造一个。
 
@@ -1377,6 +1423,10 @@ public interface UserClient {
     /** #1 成长值只增不减；重复调用靠 bizKey 幂等 */
     @PostMapping("/internal/v1/growth/grant")
     ApiResponse<PointBalanceVO> grantGrowth(@RequestBody GrowthGrantRequest request);
+
+    /** #7 健康域建档默认性别与年龄派生；不存在时 data:null */
+    @GetMapping("/internal/v1/users/{userId}/basics")
+    ApiResponse<UserBasicsVO> userBasics(@PathVariable("userId") Long userId);
 }
 ```
 
@@ -1387,6 +1437,7 @@ public interface UserClient {
 | DTO | 字段 | 口径 |
 | :-- | :-- | :-- |
 | `UserBriefVO` | `userId` `nickname` `avatarFileId` `gender` `initials` `levelCode` `levelName` | **无 `avatarUrl`**（R12：文件服务不存在）。`initials` 由服务端按昵称生成（前端删掉自己的 `initials` 计算，§8）；`levelName` 按 §3.1 阈值现算 |
+| `UserBasicsVO` | `userId` `gender`(0/1/2) `birthDate`(`yyyy-MM-dd`，可空) | 仅内部 #7；生日为空则 `age=null`，建档未传性别时取该默认值；调用失败记日志并降级 |
 | `UserAvailabilityVO` | `userId` `available`(boolean) `status` `deleted`(boolean) | `available = status==1 && deleted_at IS NULL`。下单命中 `false` → shop 侧转 `1102` |
 | `AddressSnapshotVO` | `addressId` `receiver` `phone` `regionId` `regionText` `detail` `isDefault` | `regionText` 是**已拼好的展示文本**（`广东省/深圳市/南山区`），订单落 `receiver_region_text` 快照；`phone` 内部接口返回**明文**（对外仍脱敏，§1.10），因为是写快照用 |
 | `PointsChangeRequest` | `userId` `points`(int) `bizType` `bizId`(String) `remark` | `bizType` 白名单 `order_deduct` `order_refund` `order_reward` `admin_adjust`；`bizId` = `orderNo`。幂等见 §5.5 |
@@ -1407,11 +1458,17 @@ public interface HealthClient {
     @PutMapping("/internal/v1/health-profiles/{profileId}/constitution")
     ApiResponse<ConstitutionWritebackVO> writebackConstitution(@PathVariable("profileId") Long profileId,
                                                                @RequestBody ConstitutionWritebackRequest request);
+
+    /** #2 分析完成后生成方案；同 analysisId 返回既有方案 */
+    @PostMapping("/internal/v1/health/care-plan")
+    ApiResponse<CarePlanCreateRequest.CarePlanBriefVO> createCarePlan(@RequestBody CarePlanCreateRequest request);
 }
 ```
 
+`CarePlanCreateRequest`：`profileId` `analysisId`（ID 字符串）`title` `constitutionType` `syndrome?` `summary?` `adviceGroups`（同 §4.3.4）`products`（`productId`/`skuId`/`reason`/`sortOrder`）。AI 当前无选品数据源，提交 `products:[]`。返回 `CarePlanBriefVO`：`planId` `status` `existing`；同 `analysisId` 命中既有方案时 `existing=true`，不新建、不重复归档。health 在本地事务内归档旧 active 并新建方案，幂等以 Redis 快路径 + `source_analysis_id` 查询兜底。
+
 `ConstitutionWritebackRequest`：`analysisId`(String，幂等键) `primaryConstitution`(九常量之一) `mainSyndrome`(≤64 字，可空) `constitutionSource`(`tongue`/`questionnaire`/`doctor`，v1.5 恒 `questionnaire`) `constitutionAt`(`yyyy-MM-dd HH:mm:ss`)。
-校验：`profileId` 与 `analysisId` 归属不一致 → `3001`；`primaryConstitution` 不在常量表 → `400`；`analysisId` 已回写过且值不同 → 拒绝并返回既有值（**回写接口本身不做覆盖**，避免两次分析互相打架）。
+校验：同一 `analysisId` 已绑定另一个 `profileId` → `3001`；首次回写 `primaryConstitution` 不在常量表 → `400`。命中 Redis 幂等键且档案一致时，不重校验新结论，返回档案当前值与 `changed=false`，**不覆盖、不因新值不同而报错**；首次写入返回 `changed=true`。回执 `ConstitutionWritebackVO` 含 `profileId` `analysisId` `primaryConstitution` `mainSyndrome` `constitutionSource` `constitutionAt` `changed`。
 ⚠ v1.5 没有「一个分析属于一个档案」的外键方向保证，`TONGUE_ANALYSIS.tongue_record_id → TONGUE_RECORD.health_profile_id` 必须由 ai 服务在请求前先自查，health 侧无条件信任 `X-Internal-Token`。
 
 ```java
@@ -1445,9 +1502,7 @@ public interface ShopClient {
 }
 ```
 
-> **落地进度**：`haiwu-api-client` 里的 `ShopClient` 目前**只声明了 `orderCount`**（P2，`user → shop`）。
-> 上面两个 #4 方法是 P4「community → shop」的，届时再补进同一接口——提前声明会得到一个永远没人调、
-> 也永远没人实现的方法，反而让「调用矩阵是封闭清单」这条约束在代码里失去可读性。
+> **落地进度（P3）**：`ShopClient` 已声明并实现 `orderCount`（#6，P2）与 `productBrief`（#5，P3；P4 #4 复用）。`sellable` 仍为 P4 预留，尚未声明/实现。`productBrief` 的 `productIds` ≤50；`skuIds` 可省略，省略时取每个商品最低价 SKU；不存在的 ID 不出现在列表，下架商品仍返回并置 `offShelf=true`。health 渲染方案时调用它补实时字段，shop 失败则保留商品引用、缺少实时字段，不使整页失败。
 
 | DTO | 字段 | 口径 |
 | :-- | :-- | :-- |
@@ -1507,7 +1562,7 @@ v1.5 的 29 张表里**没有任何幂等表或积分流水表**，`USER.points`
 | `0` | `SUCCESS` | `ok` | 成功 |
 | `400` | `BAD_REQUEST` | `请求参数错误` | 校验注解命中；`data` 放 `{field, rule}` |
 | `401` | `UNAUTHORIZED` | `未登录或令牌已失效` | 网关缺头/坏头；**`401` 之外一律用 11xx 细分** |
-| `403` | `FORBIDDEN` | `无权访问该资源` | 角色不足、内部令牌不匹配 |
+| `403` | `FORBIDDEN` | `无权访问该资源` | 角色不足（下游 `@RequiresPermission` 未通过，HTTP 200 + 本码，§2.7.1）、内部令牌不匹配（真实 HTTP 403） |
 | `404` | `NOT_FOUND` | `资源不存在` | 仅路径不存在；资源级不存在用各域码 |
 | `409` | `CONFLICT` | `当前状态不允许该操作` | 通用兜底，有更具体码必须用更具体码 |
 | `500` | `INTERNAL_ERROR` | `服务器内部错误` | 必须回填 `traceId` |
@@ -1620,7 +1675,7 @@ v1.5 的 29 张表里**没有任何幂等表或积分流水表**，`USER.points`
 | `8210` | `IMAGE_RECOGNITION_NOT_ENABLED` | 舌象图像采集与识别 | §7 第 17 条 |
 | `8211` | `REVIEW_QUEUE_NOT_ENABLED` | 运营人工审核队列 | §7 第 18 条 |
 | `8212` | `REPORT_PARSE_NOT_ENABLED` | 体检报告 OCR 与文件解析 | §7 第 14 条 |
-| `8213` | `FILE_SERVICE_NOT_ENABLED` | 媒体上传与文件服务（图片 URL 一律不下发） | §7 第 16 条 / R12 |
+| `8213` | `FILE_SERVICE_NOT_ENABLED` | 尚未接入的媒体能力（AI/社区）；user/shop 已接入范围除外 | §7 第 16 条 / R12 媒体修订 |
 | `8214` | `ACCOUNT_SCENE_NOT_ENABLED` | 改绑手机、重置密码、注销申请 | §7 第 13 条 |
 | `8215` | `REAL_PAYMENT_NOT_ENABLED` | 真实支付渠道与回调验签 | §7 新增 |
 | `8216` | `NOTIFICATION_NOT_ENABLED` | 站内消息与通知中心 | §0.5 第 7 条 / §7 第 7 条 |
@@ -1652,7 +1707,7 @@ v1.5 的 29 张表里**没有任何幂等表或积分流水表**，`USER.points`
 | 13 | 改绑手机 / 重置密码 / 注销申请 | `POST /api/v1/user/auth/verification-code` 的四种 `scene` | `8214`（或 `1005` 在验证码环节） | 入口隐藏；账号安全页只留会话列表 | `8214` |
 | 14 | 体检报告 OCR 与文件解析 | `POST /api/v1/health/physical-exam-report` | 手工录入是唯一路径；`parseStatus` 恒 `parsed` | 去掉「拍照识别」按钮，保留逐条录入 | `8212` |
 | 15 | 首页轮播 Banner | 无表（`BANNER` 不存在），`home_config_json` 亦不含 | **不下发**，`home-config` 响应无 `banners` 字段 | 前端 `src/api/shop.ts:21` 的 `banners` 常量继续内置 | —（前端内置） |
-| 16 | 媒体上传与文件服务 | 8 个 `*_file_id` 列、`POST_MEDIA` 表 | 任何上传接口 `8213`；`fileId` 恒 `"0"`；**后端不返回图片 URL**（R12） | 图片继续走 `src/assets` 本地映射，键为 `skuCode`/`productId`/`postId` | `8213` |
+| 16 | 尚未接入的媒体能力 | AI/社区等未接入文件字段、`POST_MEDIA` 表 | 未接入范围仍按 `8213` / 0 值降级；user 头像与 shop 商品媒体已按文首扩展开通 | 已接入范围优先网关媒体 URL；历史 0 值保留本地素材兼容 | `8213`（仅未接入范围） |
 | 17 | 舌象图像采集与识别 | `POST /api/v1/ai/tongue-analysis/execute` | `imageFileId="0"`、`captureSource='camera'` 语义降级为「问卷自评」；识别结果字段恒 `null` | 拍照步骤改为问卷步骤，报告去掉「舌象照片」缩略图 | `8210` |
 | 18 | 运营人工审核队列 | `POST /api/v1/community/community-post` | `action='review'`/`replace` 降级为 `reject` 同路径（§4.5.3），不产生 `pending` 帖 | 发帖失败提示走文案，不出现「审核中」状态 | `8211` |
 | 19 | 随访提醒 | 无表 | 计数恒 `0` | 待办卡片隐藏 | `8220` |
@@ -1694,7 +1749,7 @@ v1.5 的 29 张表里**没有任何幂等表或积分流水表**，`USER.points`
 | `/ai/report/:id` | `ai/TongueReport.vue` | `GET /ai/tongue-analysis/{id}`（`analyzing` 时按 `pollAfterMs` 轮询） | 群体分布 → `8209` |
 | `/community` | `community/CommunityFeed.vue` | `GET /community/community-post`、`GET /community/community-topic` | 点赞、收藏 |
 | `/community/compose` | `community/PostCompose.vue` | `GET /community/community-topic`、`GET /shop/product?keyword=`（关联商品搜索） | `POST /community/community-post` |
-| `/community/post/:id` | `community/PostDetail.vue` | `GET /community/community-post/{id}`、`GET /community/post-comment?postId=` | 评论、采纳、点赞、收藏 |
+| `/community/post/:id` | `community/PostDetail.vue` | `GET /community/community-post/{id}`、`GET /community/community-post/{id}/comments` | 评论、采纳、点赞、收藏 |
 | `/:pathMatch(.*)*` | — | 重定向 `/shop`，不发请求 | — |
 
 > 表中 `/user/`、`/shop/` 等前缀均为 `/api/v1/` 之下的服务段，完整写法见 §4 各节。

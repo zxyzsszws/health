@@ -49,6 +49,8 @@ public class UserAppService {
         vo.setGender(user.getGender());
         vo.setBirthDate(user.getBirthDate());
         vo.setAvatarFileId(user.getAvatarFileId() == null ? 0L : user.getAvatarFileId());
+        vo.setAvatarUrl(user.getAvatarFileId() == null || user.getAvatarFileId() == 0 ? null
+            : "/api/v1/user/media/" + user.getAvatarFileId());
         vo.setPoints(zero(user.getPoints()));
         vo.setGrowthValue(zero(user.getGrowthValue()));
         String level = levelAppService.levelCodeOf(zero(user.getGrowthValue()));

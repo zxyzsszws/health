@@ -1,6 +1,11 @@
 package com.asher.haiwu.community.controller;
 
-import com.asher.haiwu.community.service.PostCommentService;
+import com.asher.haiwu.community.appservice.CommentAppService;
+import com.asher.haiwu.common.api.ApiResponse;
+import com.asher.haiwu.web.auth.RequiresPermission;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.web.bind.annotation.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -13,5 +18,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class PostCommentController {
 
-    private final PostCommentService undefinedService;
+    private final CommentAppService app;
+
+    public record AcceptedRequest(@NotNull Boolean accepted) { }
+
+    @PutMapping("/{id}/accepted")
+    @RequiresPermission("community:comment:accept")
+    public ApiResponse<Void> accepted(@PathVariable Long id, @Valid @RequestBody AcceptedRequest request) {
+        app.accept(id, request.accepted()); return ApiResponse.ok(null);
+    }
+
+    @DeleteMapping("/{id}")
+    @RequiresPermission("community:comment:delete")
+    public ApiResponse<Void> delete(@PathVariable Long id) { app.delete(id); return ApiResponse.ok(null); }
 }

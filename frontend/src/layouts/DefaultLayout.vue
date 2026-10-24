@@ -145,7 +145,7 @@ onBeforeUnmount(() => observer?.disconnect());
             <b v-if="cart.count" class="cart-badge num">{{ cart.count }}</b>
           </RouterLink>
           <RouterLink :to="user.loggedIn ? '/user' : '/login'" class="account">
-            <span class="avatar">{{ user.loggedIn ? user.nickname.slice(0, 1) : '?' }}</span>
+            <span class="avatar"><img v-if="user.profile?.avatarUrl" :src="user.profile.avatarUrl" alt="头像" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" /><template v-else>{{ user.loggedIn ? user.nickname.slice(0, 1) : '?' }}</template></span>
             <span class="account-text">
               <strong>{{ user.loggedIn ? user.nickname : '登录 / 注册' }}</strong>
               <em class="num">{{ user.loggedIn ? `${user.points} 积分` : '未登录' }}</em>
@@ -180,7 +180,7 @@ onBeforeUnmount(() => observer?.disconnect());
         </RouterLink>
         <RouterLink to="/ai/tongue" class="nav-promo">
           <Icon name="scan" :size="15" />
-          <span>拍舌象，3 秒看体质</span>
+          <span>体质自评，九维得分</span>
         </RouterLink>
       </div>
     </nav>

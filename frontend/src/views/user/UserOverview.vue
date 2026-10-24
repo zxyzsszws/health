@@ -2,11 +2,13 @@
 import { computed, onMounted, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
-import { favProductIds } from '@/api/favorites';
+import { listFavorites } from '@/api/community';
 import { memberStats as fetchMemberStats } from '@/api/user-api';
 import { useCards } from '@/composables/useCards';
-import { latestAnalysis } from '@/api/ai';
-import { vitalCards } from '@/api/health';
+import { getLatestAnalysis } from '@/api/ai';
+import { getVitalCards } from '@/api/health';
+import type { TongueAnalysis } from '@/types/ai';
+import type { VitalCard } from '@/types/health';
 import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
 import { errorMessage } from '@/api/http';
@@ -36,8 +38,22 @@ async function loadStats() {
   }
 }
 
+const latestAnalysis = ref<TongueAnalysis | null>(null);
+const healthError = ref('');
+const shownVitals = ref<VitalCard[]>([]);
+async function loadHealthSummary() {
+  const results = await Promise.allSettled([getLatestAnalysis(), getVitalCards()]);
+  if (results[0].status === 'fulfilled') latestAnalysis.value = results[0].value;
+  if (results[1].status === 'fulfilled') shownVitals.value = results[1].value.records.slice(0, 3);
+  const failure = results.find((result) => result.status === 'rejected');
+  healthError.value = failure?.status === 'rejected' ? errorMessage(failure.reason) : '';
+}
 onMounted(() => {
   void loadStats();
+  void loadHealthSummary();
+  void listFavorites('product').then(result => {
+    favIds.value = result.records.filter(row => !row.offShelf).slice(0, 3).map(row => row.targetId);
+  }).catch(error => { favoritesError.value = errorMessage(error); });
 });
 
 const todos = computed(() => [
@@ -78,9 +94,8 @@ function trendIcon(t: string) {
   return t === 'up' ? 'trend-up' : t === 'down' ? 'trend-down' : 'caret-down';
 }
 
-const shownVitals = vitalCards.slice(0, 3);
-// 收藏本身仍是前端演示数据（v1.5 无收藏表），卡片走后端真实商品
-const favIds = ref<string[]>(favProductIds.slice(0, 3));
+const favoritesError = ref('');
+const favIds = ref<string[]>([]);
 const { cards: favProducts } = useCards(favIds);
 </script>
 
@@ -153,17 +168,19 @@ const { cards: favProducts } = useCards(favIds);
 
     <section class="card ov-block reveal" aria-labelledby="tg-h">
       <div class="sec-head">
-        <h2 id="tg-h">最新舌象</h2>
-        <span class="chip">{{ latestAnalysis.capturedAt }}</span>
+        <h2 id="tg-h">最新体质自评</h2>
+        <span v-if="latestAnalysis" class="chip">{{ latestAnalysis.analyzedAt }}</span>
       </div>
-      <div class="tongue">
+      <p v-if="healthError" class="stats-error" role="alert">{{ healthError }}</p>
+      <p v-if="!latestAnalysis" class="stats-loading">暂无报告，<RouterLink to="/ai/tongue">前往体质自评</RouterLink></p>
+      <div v-else class="tongue">
         <div class="tg-main">
           <p class="tg-syn">{{ latestAnalysis.syndrome }}</p>
-          <p class="tg-conf">体质倾向判定置信度 <b class="num">{{ latestAnalysis.confidence }}%</b></p>
+          <p v-if="latestAnalysis.confidence !== null" class="tg-conf">体质倾向判定置信度 <b class="num">{{ latestAnalysis.confidence }}%</b></p>
           <p class="tg-line">{{ latestAnalysis.summary }}</p>
         </div>
         <div class="tg-act">
-          <RouterLink class="btn primary sm" to="/ai/report/t-1">看报告</RouterLink>
+          <RouterLink class="btn primary sm" :to="`/ai/report/${latestAnalysis.id}`">看报告</RouterLink>
           <RouterLink class="btn ghost sm" to="/ai/tongue">复测</RouterLink>
         </div>
       </div>
@@ -178,14 +195,14 @@ const { cards: favProducts } = useCards(favIds);
         <div v-for="v in shownVitals" :key="v.type" class="vital hairline-top">
           <div class="v-l">
             <p class="v-label">{{ v.label }}</p>
-            <p class="v-val"><span class="num">{{ v.value }}</span> <em>{{ v.unit }}</em></p>
+            <p class="v-val"><span class="num">{{ v.displayValue ?? '—' }}</span> <em>{{ v.unit }}</em></p>
           </div>
           <div class="v-r">
-            <span class="v-trend" :class="v.state">
-              <Icon :name="trendIcon(v.trend)" :size="14" />
-              <span class="num">{{ v.delta }}</span>
+            <span class="v-trend" :class="v.abnormalState">
+              <Icon :name="trendIcon(v.trend ?? '')" :size="14" />
+              <span class="num">{{ v.delta1 ?? '—' }}</span>
             </span>
-            <span class="v-state" :class="v.state">{{ v.state === 'normal' ? '正常' : '需关注' }}</span>
+            <span class="v-state" :class="v.abnormalState">{{ !v.abnormalState ? '暂无记录' : v.abnormalState === 'normal' ? '正常' : '需关注' }}</span>
           </div>
         </div>
       </div>
@@ -195,9 +212,11 @@ const { cards: favProducts } = useCards(favIds);
 
     <section class="ov-block reveal" aria-labelledby="fav-h">
       <div class="sec-head">
-        <h2 id="fav-h">最近常看</h2>
+        <h2 id="fav-h">最近收藏</h2>
         <RouterLink class="more" to="/user/favorites">我的收藏<Icon name="arrow-right" :size="14" /></RouterLink>
       </div>
+      <p v-if="favoritesError" role="alert">{{ favoritesError }}</p>
+      <p v-else-if="!favProducts.length">暂无可展示的商品收藏。</p>
       <div class="fav-grid">
         <ProductCard v-for="p in favProducts" :key="p.id" :product="p" compact />
       </div>

@@ -16,11 +16,11 @@
 | haiwu-gateway | 8080 | haiwu-gateway | — | 鉴权 + 路由，可用 |
 | haiwu-user | 8081 | haiwu-user | `/api/v1/user/**` | **已实现**（鉴权闭环 + 用户/地址域） |
 | haiwu-shop | 8082 | haiwu-shop | `/api/v1/shop/**` | **已实现**（商品/购物车/订单/支付 + 超时关单任务） |
-| haiwu-health | 8083 | haiwu-health | `/api/v1/health/**` | P0 骨架 |
-| haiwu-ai | 8084 | haiwu-ai | `/api/v1/ai/**` | P0 骨架 |
-| haiwu-community | 8085 | haiwu-community | `/api/v1/community/**` | P0 骨架 |
+| haiwu-health | 8083 | haiwu-health | `/api/v1/health/**` | P3 已实现（档案、体征、体检、调理方案） |
+| haiwu-ai | 8084 | haiwu-ai | `/api/v1/ai/**` | P3 已实现（问卷自评，不含图像识别） |
+| haiwu-community | 8085 | haiwu-community | `/api/v1/community/**` | P4 已实现（话题、帖子、评论/采纳、点赞/收藏） |
 
-> 「P0 骨架」= Controller 已注册到 Spring，但**没有任何 handler 方法**，请求会落到 Spring 的静态资源兜底并返回 `code=500`（日志 `NoResourceFoundException`）。这是路线 P0 的既有状态，不是环境问题。真正可联调的是 user 与 shop 两个域。
+> 各阶段的已完成范围与降级以接口契约为准。P4 社区验收与启动步骤见 [docs/P4社区实施计划.md](docs/P4社区实施计划.md)；社区媒体、人工审核队列仍未开放，P5 尚未开始。
 >
 > shop 域的商品/SKU **不在 `mysql/init` 里**（§7.2：演示数据不进生产镜像），需要额外执行一次 [seed/01_shop_products.sql](seed/01_shop_products.sql)，见「五、联调验证」。
 
@@ -39,6 +39,8 @@
 > `pom.xml` 显式设了 `<maven.compiler.parameters>true</maven.compiler.parameters>`。Spring MVC 靠**参数名**绑定 `@RequestParam`/`@PathVariable`，本项目未继承 `spring-boot-starter-parent`，这个开关缺了会出现「参数名对不上、接口全部 400」，不要删。
 
 ## 三、启动步骤
+
+> 已完成模块的 MinIO 接入配置、非破坏性增量 SQL、素材导入及启动环境变量见 [docs/MinIO接入.md](docs/MinIO接入.md)。媒体服务通过网关访问，MinIO 桶保持私有，9000/9001 仅监听 loopback。
 
 ### 1. 准备环境变量
 

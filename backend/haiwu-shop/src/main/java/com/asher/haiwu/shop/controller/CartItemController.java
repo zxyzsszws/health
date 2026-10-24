@@ -8,6 +8,7 @@ import com.asher.haiwu.shop.dto.CartCheckedRequest;
 import com.asher.haiwu.shop.dto.CartMergeRequest;
 import com.asher.haiwu.shop.dto.CartQuantityRequest;
 import com.asher.haiwu.shop.vo.CartVO;
+import com.asher.haiwu.web.auth.RequiresPermission;
 import com.asher.haiwu.web.context.UserContextInterceptor;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -34,17 +35,20 @@ public class CartItemController {
     private final CartAppService cartAppService;
 
     @GetMapping
+    @RequiresPermission("shop:cart:view")
     public ApiResponse<CartVO> view() {
         return ApiResponse.ok(cartAppService.view(UserContextInterceptor.current().requireUserId()));
     }
 
     @PostMapping
+    @RequiresPermission("shop:cart:edit")
     public ApiResponse<Void> add(@Valid @RequestBody CartAddRequest request) {
         cartAppService.add(UserContextInterceptor.current().requireUserId(), request);
         return ApiResponse.ok(null);
     }
 
     @PutMapping("/{skuId}")
+    @RequiresPermission("shop:cart:edit")
     public ApiResponse<Void> updateQuantity(@PathVariable Long skuId,
         @Valid @RequestBody CartQuantityRequest request) {
         cartAppService.updateQuantity(UserContextInterceptor.current().requireUserId(), skuId, request);
@@ -52,6 +56,7 @@ public class CartItemController {
     }
 
     @PutMapping("/{skuId}/checked")
+    @RequiresPermission("shop:cart:edit")
     public ApiResponse<Void> updateChecked(@PathVariable Long skuId,
         @Valid @RequestBody CartCheckedRequest request) {
         cartAppService.updateChecked(UserContextInterceptor.current().requireUserId(), skuId, request);
@@ -59,24 +64,28 @@ public class CartItemController {
     }
 
     @PutMapping("/check-all")
+    @RequiresPermission("shop:cart:edit")
     public ApiResponse<Void> checkAll(@Valid @RequestBody CartCheckedRequest request) {
         cartAppService.updateCheckedAll(UserContextInterceptor.current().requireUserId(), request);
         return ApiResponse.ok(null);
     }
 
     @DeleteMapping("/{skuId}")
+    @RequiresPermission("shop:cart:delete")
     public ApiResponse<Void> remove(@PathVariable Long skuId) {
         cartAppService.remove(UserContextInterceptor.current().requireUserId(), skuId);
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/batch-remove")
+    @RequiresPermission("shop:cart:delete")
     public ApiResponse<Void> batchRemove(@Valid @RequestBody CartBatchRemoveRequest request) {
         cartAppService.batchRemove(UserContextInterceptor.current().requireUserId(), request);
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/merge")
+    @RequiresPermission("shop:cart:edit")
     public ApiResponse<Void> merge(@Valid @RequestBody CartMergeRequest request) {
         cartAppService.merge(UserContextInterceptor.current().requireUserId(), request);
         return ApiResponse.ok(null);

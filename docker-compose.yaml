@@ -10,7 +10,7 @@
 #
 # 用法（按阶段起，别一次全拉，Windows 上很吃内存）：
 #   P0–P2  docker compose up -d                                  # mysql + redis + nacos
-#   P3 起   docker compose --profile media up -d                  # 加 minio（舌象/帖子媒体上传）
+#   媒体    powershell -File scripts/init-minio.ps1                # MinIO + 私有桶/受限账号/增量表
 #   P5 起   docker compose --profile tx --profile observe up -d    # 加分布式事务、消息队列与链路追踪
 #   全停    docker compose --profile media --profile tx --profile observe down
 #   清数据  docker compose down -v                                # 会删掉 mysql/minio 卷，需重新跑 init
@@ -131,7 +131,7 @@ services:
     logging: *default-logging
 
   # -----------------------------------------------------------
-  # MinIO — 本地 S3 协议端点（舌象照片 / 帖子媒体 / 商品图）
+  # MinIO — 本地 S3 协议端点（当前 user 头像 / shop 商品图，AI/社区尚未接入）
   #
   # 为什么不是官方镜像：MinIO 已停止在 Docker Hub 发布（实测 hub.docker.com 上
   # minio/minio 返回 object not found），官方主源迁到 quay.io/minio/minio，而本机

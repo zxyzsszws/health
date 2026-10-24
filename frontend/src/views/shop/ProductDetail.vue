@@ -118,11 +118,11 @@ const shots = computed(() => {
     .slice()
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((g, i) => ({
-      src: imageByAlt(g.alt) ?? imageFor(d.skuCode, g.alt) ?? imageFor(d.skuCode, d.imageAlt),
+      src: g.url || imageByAlt(g.alt) || d.mainImageUrl || imageFor(d.skuCode, g.alt),
       alt: g.alt || `${d.name} 第 ${i + 1} 张`,
     }));
   // 图集为空时至少给一张主图，避免 stage 空白
-  return list.length ? list : [{ src: imageFor(d.skuCode, d.imageAlt), alt: d.imageAlt || d.name }];
+  return list.length ? list : [{ src: d.mainImageUrl || imageFor(d.skuCode, d.imageAlt), alt: d.imageAlt || d.name }];
 });
 const activeShot = ref(0);
 const thumbEls: HTMLElement[] = [];
@@ -296,8 +296,13 @@ function contactService() {
   cart.notify('演示环境没有真实客服会话');
 }
 
-function toggleFav() {
-  cart.notify('收藏功能本期未开通（8208）');
+async function toggleFav() {
+  if (!detail.value) return;
+  try {
+    const { setFavorite } = await import('@/api/community');
+    await setFavorite('product', detail.value.id, true);
+    cart.notify('已加入收藏，可在个人中心查看');
+  } catch (e) { cart.notify(errorMessage(e)); }
 }
 
 /* 换商品时整页复位 */

@@ -4,6 +4,7 @@ import com.asher.haiwu.common.api.ApiResponse;
 import com.asher.haiwu.user.appservice.AddressAppService;
 import com.asher.haiwu.user.dto.AddressSaveRequest;
 import com.asher.haiwu.user.vo.AddressVO;
+import com.asher.haiwu.web.auth.RequiresPermission;
 import com.asher.haiwu.web.context.UserContextInterceptor;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -30,6 +31,7 @@ public class AddressController {
     private final AddressAppService addressAppService;
 
     @GetMapping
+    @RequiresPermission("user:address:view")
     public ApiResponse<List<AddressVO>> list() {
         return ApiResponse.ok(addressAppService.list(UserContextInterceptor.current().requireUserId()));
     }
@@ -39,27 +41,32 @@ public class AddressController {
      * {@code /user/address/{id}} 只读快照，所以这条 GET 补上：只认本人（1307），phone 同样明文。
      */
     @GetMapping("/{id}")
+    @RequiresPermission("user:address:view")
     public ApiResponse<AddressVO> one(@PathVariable Long id) {
         return ApiResponse.ok(addressAppService.one(id, UserContextInterceptor.current().requireUserId()));
     }
 
     @PostMapping
+    @RequiresPermission("user:address:create")
     public ApiResponse<AddressVO> create(@Valid @RequestBody AddressSaveRequest request) {
         return ApiResponse.ok(addressAppService.create(UserContextInterceptor.current().requireUserId(), request));
     }
 
     @PutMapping("/{id}")
+    @RequiresPermission("user:address:edit")
     public ApiResponse<AddressVO> update(@PathVariable Long id, @Valid @RequestBody AddressSaveRequest request) {
         return ApiResponse.ok(addressAppService.update(id, UserContextInterceptor.current().requireUserId(), request));
     }
 
     @DeleteMapping("/{id}")
+    @RequiresPermission("user:address:delete")
     public ApiResponse<Void> delete(@PathVariable Long id) {
         addressAppService.delete(id, UserContextInterceptor.current().requireUserId());
         return ApiResponse.ok(null);
     }
 
     @PutMapping("/{id}/default")
+    @RequiresPermission("user:address:edit")
     public ApiResponse<AddressVO> setDefault(@PathVariable Long id) {
         return ApiResponse.ok(addressAppService.setDefault(id, UserContextInterceptor.current().requireUserId()));
     }

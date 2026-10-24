@@ -13,6 +13,7 @@ import com.asher.haiwu.shop.vo.OrderCreateVO;
 import com.asher.haiwu.shop.vo.OrderDetailVO;
 import com.asher.haiwu.shop.vo.OrderPreviewVO;
 import com.asher.haiwu.shop.vo.OrderStatusCountVO;
+import com.asher.haiwu.web.auth.RequiresPermission;
 import com.asher.haiwu.web.context.UserContextInterceptor;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +42,7 @@ public class OrderMainController {
 
     /** 结算预览，金额唯一权威（§4.2.6，R8）。 */
     @PostMapping("/preview")
+    @RequiresPermission("shop:order:create")
     public ApiResponse<OrderPreviewVO> preview(@Valid @RequestBody OrderPreviewRequest request) {
         return ApiResponse.ok(orderAppService.preview(
             UserContextInterceptor.current().requireUserId(), request));
@@ -48,12 +50,14 @@ public class OrderMainController {
 
     /** 下单（§4.2.7）。{@code clientToken} 幂等，重复提交回放首次结果。 */
     @PostMapping
+    @RequiresPermission("shop:order:create")
     public ApiResponse<OrderCreateVO> create(@Valid @RequestBody OrderCreateRequest request) {
         return ApiResponse.ok(orderAppService.create(
             UserContextInterceptor.current().requireUserId(), request));
     }
 
     @GetMapping
+    @RequiresPermission("shop:order:view")
     public ApiResponse<PageResult<OrderCardListVO>> list(
         @RequestParam(required = false) String status,
         @Valid PageQuery pageQuery) {
@@ -63,18 +67,21 @@ public class OrderMainController {
 
     /** 订单页 tab 角标（§4.2.9）。字面量路径优先于 {@code /{id}}。 */
     @GetMapping("/status-count")
+    @RequiresPermission("shop:order:view")
     public ApiResponse<OrderStatusCountVO> statusCount() {
         return ApiResponse.ok(orderAppService.statusCount(
             UserContextInterceptor.current().requireUserId()));
     }
 
     @GetMapping("/{id}")
+    @RequiresPermission("shop:order:view")
     public ApiResponse<OrderDetailVO> detail(@PathVariable Long id) {
         return ApiResponse.ok(orderAppService.detail(
             UserContextInterceptor.current().requireUserId(), id));
     }
 
     @PostMapping("/{id}/cancel")
+    @RequiresPermission("shop:order:edit")
     public ApiResponse<Void> cancel(@PathVariable Long id,
         @Valid @RequestBody(required = false) OrderCancelRequest request) {
         orderAppService.cancel(UserContextInterceptor.current().requireUserId(), id,
@@ -83,18 +90,21 @@ public class OrderMainController {
     }
 
     @PostMapping("/{id}/confirm-receipt")
+    @RequiresPermission("shop:order:edit")
     public ApiResponse<Void> confirmReceipt(@PathVariable Long id) {
         orderAppService.confirmReceipt(UserContextInterceptor.current().requireUserId(), id);
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/{id}/remind-ship")
+    @RequiresPermission("shop:order:edit")
     public ApiResponse<Void> remindShip(@PathVariable Long id) {
         orderAppService.remindShip(UserContextInterceptor.current().requireUserId(), id);
         return ApiResponse.ok(null);
     }
 
     @PutMapping("/{id}/remark")
+    @RequiresPermission("shop:order:edit")
     public ApiResponse<Void> updateRemark(@PathVariable Long id,
         @Valid @RequestBody OrderRemarkRequest request) {
         orderAppService.updateRemark(UserContextInterceptor.current().requireUserId(), id, request);

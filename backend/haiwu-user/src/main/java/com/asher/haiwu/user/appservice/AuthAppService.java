@@ -22,6 +22,7 @@ import com.asher.haiwu.user.support.VerificationCodeStore.VerifyStatus;
 import com.asher.haiwu.user.vo.AuthUserVO;
 import com.asher.haiwu.user.vo.CaptchaSendVO;
 import com.asher.haiwu.user.vo.LoginResponseVO;
+import com.asher.haiwu.web.auth.PermissionCatalog;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -280,13 +281,16 @@ public class AuthAppService {
         response.setTokenType("Bearer");
         // §1.4 的 Long→string 序列化器只管主键/外键；有效期是秒数，必须是裸数字
         response.setExpiresIn(Math.toIntExact(jwtTokenIssuer.getExpiresIn()));
-        response.setUser(toAuthUser(user, newAccount, false));
+        response.setUser(toAuthUser(user, roles, newAccount, false));
         return response;
     }
 
-    private AuthUserVO toAuthUser(User user, boolean newAccount, boolean loggedIn) {
+    private AuthUserVO toAuthUser(User user, List<String> roles, boolean newAccount, boolean loggedIn) {
         AuthUserVO vo = new AuthUserVO();
         vo.setId(user.getId());
+        vo.setAvatarFileId(user.getAvatarFileId());
+        vo.setAvatarUrl(user.getAvatarFileId() == null || user.getAvatarFileId() == 0 ? null
+            : "/api/v1/user/media/" + user.getAvatarFileId());
         vo.setNickname(user.getNickname());
         vo.setPhone(DisplaySupport.maskPhone(user.getPhone()));
         String level = levelAppService.levelCodeOf(nullToZero(user.getGrowthValue()));
@@ -296,6 +300,9 @@ public class AuthAppService {
         vo.setGrowthValue(nullToZero(user.getGrowthValue()));
         vo.setNewAccount(newAccount);
         vo.setLoggedIn(loggedIn);
+        // 角色与展开后的权限随 me/login 一起下发：前端路由 meta.roles 与菜单置灰都依赖它
+        vo.setRoles(roles);
+        vo.setPermissions(PermissionCatalog.permissionsOf(roles));
         return vo;
     }
 
@@ -305,7 +312,7 @@ public class AuthAppService {
         if (user == null) {
             throw new BizException(ErrorCode.UNAUTHORIZED);
         }
-        return toAuthUser(user, false, true);
+        return toAuthUser(user, roleQueryService.roleCodesOf(userId), false, true);
     }
 
     private static int nullToZero(Integer value) {

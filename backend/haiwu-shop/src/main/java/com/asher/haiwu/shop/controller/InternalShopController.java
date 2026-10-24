@@ -1,8 +1,11 @@
 package com.asher.haiwu.shop.controller;
 
 import com.asher.haiwu.client.dto.OrderCountVO;
+import com.asher.haiwu.client.dto.ProductBriefVO;
 import com.asher.haiwu.common.api.ApiResponse;
 import com.asher.haiwu.shop.appservice.OrderAppService;
+import com.asher.haiwu.shop.appservice.ProductAppService;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -25,10 +28,30 @@ import org.springframework.web.bind.annotation.RestController;
 public class InternalShopController {
 
     private final OrderAppService orderAppService;
+    private final ProductAppService productAppService;
+    private final com.asher.haiwu.shop.appservice.ShopBriefAppService shopBriefAppService;
+
+    @GetMapping("/internal/v1/shops/brief")
+    public ApiResponse<List<com.asher.haiwu.client.dto.ShopBriefVO>> shopBrief(@RequestParam List<Long> shopIds) {
+        return ApiResponse.ok(shopBriefAppService.brief(shopIds));
+    }
 
     /** #6 个人中心的订单计数（§5.4）。只读，允许调用方缓存 60 秒。 */
     @GetMapping("/internal/v1/orders/count/by-user")
     public ApiResponse<OrderCountVO> orderCount(@RequestParam("userId") Long userId) {
         return ApiResponse.ok(orderAppService.orderCount(userId));
+    }
+
+    /**
+     * #4/#5 商品与 SKU 摘要（§5.4）：补名称、价格、规格文本与下架标记。
+     *
+     * <p>下架商品**照样返回**且 {@code offShelf=true}；不存在的 id 不出现在结果里。
+     * {@code skuIds} 可省略，省略时每个商品取最低价 SKU。
+     */
+    @GetMapping("/internal/v1/products/brief")
+    public ApiResponse<List<ProductBriefVO>> productBrief(
+        @RequestParam("productIds") List<Long> productIds,
+        @RequestParam(value = "skuIds", required = false) List<Long> skuIds) {
+        return ApiResponse.ok(productAppService.productBrief(productIds, skuIds));
     }
 }

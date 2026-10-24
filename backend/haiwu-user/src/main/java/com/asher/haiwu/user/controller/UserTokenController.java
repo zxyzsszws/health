@@ -6,6 +6,7 @@ import com.asher.haiwu.common.api.PageResult;
 import com.asher.haiwu.user.appservice.AuthAppService;
 import com.asher.haiwu.user.appservice.SessionAppService;
 import com.asher.haiwu.user.vo.UserSessionVO;
+import com.asher.haiwu.web.auth.RequiresPermission;
 import com.asher.haiwu.web.context.UserContextInterceptor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
@@ -31,12 +32,14 @@ public class UserTokenController {
 
     /** 分页（§1.8：page 1 起、pageSize 默认 20 上限 50），含已吊销行，按创建时间倒序。 */
     @GetMapping
+    @RequiresPermission("user:session:view")
     public ApiResponse<PageResult<UserSessionVO>> page(@Validated PageQuery query) {
         return ApiResponse.ok(sessionAppService.page(UserContextInterceptor.current().requireUserId(), query));
     }
 
     /** 吊销指定会话；不是本人的或已吊销的一律静默成功（不泄露他人会话是否存在）。 */
     @DeleteMapping("/{id}")
+    @RequiresPermission("user:session:revoke")
     public ApiResponse<Void> revoke(@PathVariable Long id) {
         authAppService.revokeSessionById(id, UserContextInterceptor.current().requireUserId());
         return ApiResponse.ok(null);

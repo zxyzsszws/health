@@ -7,6 +7,7 @@ import lombok.Data;
 public class GalleryImageVO {
 
     private Long fileId;
+    private String url;
     private String alt;
     private String imageType;
     private Integer width;

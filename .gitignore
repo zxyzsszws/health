@@ -5,6 +5,7 @@ target/
 
 # 本地截图与调试产物
 .shots/
+.playwright-cli/
 
 # 设计素材原图（成品已压缩至 frontend/src/assets/images）
 vibe_images/

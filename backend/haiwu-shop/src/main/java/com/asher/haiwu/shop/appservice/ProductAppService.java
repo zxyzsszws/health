@@ -1,5 +1,6 @@
 package com.asher.haiwu.shop.appservice;
 
+import com.asher.haiwu.client.dto.ProductBriefVO;
 import com.asher.haiwu.common.api.ErrorCode;
 import com.asher.haiwu.common.api.PageResult;
 import com.asher.haiwu.common.exception.BizException;
@@ -36,6 +37,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -65,6 +67,8 @@ public class ProductAppService {
     private static final String STATUS_OFF_SALE = "off_sale";
     private static final String CATEGORY_ACTIVE = "active";
     private static final int KEYWORD_MAX = 50;
+    /** 内部摘要单次上限（§5.4：≤50 个）。 */
+    private static final int INTERNAL_BRIEF_MAX = 50;
     private static final String SORT_COMPOSITE = "composite";
     private static final String SORT_SALES = "sales";
     private static final String SORT_PRICE_ASC = "priceAsc";
@@ -130,6 +134,7 @@ public class ProductAppService {
             lowestPriceSkus(List.of(productId)));
         vo.setDescription(product.getDescription());
         vo.setGallery(jsonSupport.readList(product.getGalleryJson(), GalleryImageVO.class));
+        vo.getGallery().forEach(image -> image.setUrl(mediaUrl(image.getFileId())));
         vo.setSkuGroups(jsonSupport.readList(product.getSpecGroupsJson(), SkuGroupVO.class));
         vo.setSkus(skusOf(productId));
         vo.setAttributes(jsonSupport.readList(product.getAttributes(), LabelValueVO.class));
@@ -196,6 +201,91 @@ public class ProductAppService {
     }
 
     /**
+     * 内部接口 {@code GET /internal/v1/products/brief}（§5.4）：给一组 id 补名称、价格、规格文本与下架标记。
+     *
+     * <p>服务 #4（community → shop 帖子关联商品）与 #5（health → shop 调理方案选品）共用同一方法
+     * ——两条边的语义完全一致，再造一个只差路径的孪生方法会让这里维护两份同样的查询。
+     *
+     * <p>三条口径：
+     * <ul>
+     *   <li><b>下架照样返回</b>，{@code offShelf=true}（「失效项标注而非剔除」，§5.2）——调用方要靠
+     *       {@code name} 把「已下架」的商品仍展示出来，直接剔除会让方案页少一块。</li>
+     *   <li><b>不存在的 id 不出现在结果里</b>：商品已被删除时，调用方拿不到摘要，自行标失效。</li>
+     *   <li>{@code skuIds} 省略时每个商品取**最低价 SKU**（与卡片同口径）；指定时按 {@code (productId, skuId)}
+     *       精确匹配，商品在售但该 SKU 已下架同样标 {@code offShelf}。</li>
+     * </ul>
+     *
+     * <p>⚠ 这里**不按 {@code status='on_sale'} 过滤商品**——与公开列表相反。内部调用要的是
+     * 「这个 id 现在什么状态」，过滤掉就变成了「不存在」。
+     */
+    public List<ProductBriefVO> productBrief(List<Long> productIds, List<Long> skuIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return List.of();
+        }
+        List<Long> ids = productIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        if (ids.size() > INTERNAL_BRIEF_MAX) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "productIds 最多 " + INTERNAL_BRIEF_MAX + " 个");
+        }
+
+        List<Product> products = productService.listByIds(ids);
+        if (products.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, ProductSku> chosen = chosenSkus(ids, skuIds);
+
+        List<ProductBriefVO> briefs = new ArrayList<>(products.size());
+        for (Product product : products) {
+            ProductSku sku = chosen.get(product.getId());
+            ProductBriefVO brief = new ProductBriefVO();
+            brief.setProductId(product.getId());
+            brief.setName(product.getName());
+            brief.setMainImageFileId(product.getMainImageFileId());
+            if (sku != null) {
+                brief.setSkuId(sku.getId());
+                brief.setSkuName(sku.getSkuName());
+                brief.setSpecText(sku.getSpecText());
+                brief.setPrice(sku.getPrice());
+                brief.setMarketPrice(sku.getMarketPrice());
+            } else {
+                // 该商品下没有可用的 SKU：回落到商品冗余列，价格取商品级
+                brief.setPrice(product.getPrice());
+                brief.setMarketPrice(product.getListPrice());
+            }
+            brief.setOffShelf(!STATUS_ON_SALE.equals(product.getStatus())
+                || (sku != null && !STATUS_ON_SALE.equals(sku.getStatus())));
+            briefs.add(brief);
+        }
+        return briefs;
+    }
+
+    /**
+     * 选 SKU：指定了 {@code skuIds} 的按 id 精确取（**不限状态**，下架也要能返回并标失效）；
+     * 未指定的取该商品最低价在售 SKU。
+     */
+    private Map<Long, ProductSku> chosenSkus(List<Long> productIds, List<Long> skuIds) {
+        Map<Long, ProductSku> chosen = new HashMap<>();
+        List<Long> explicitIds = skuIds == null
+            ? List.of()
+            : skuIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (!explicitIds.isEmpty()) {
+            for (ProductSku sku : productSkuService.listByIds(explicitIds)) {
+                if (productIds.contains(sku.getProductId())) {
+                    chosen.putIfAbsent(sku.getProductId(), sku);
+                }
+            }
+        }
+        // 未指定 SKU 的商品补最低价在售 SKU；已选中的不覆盖
+        List<Long> missing = productIds.stream().filter(id -> !chosen.containsKey(id)).toList();
+        if (!missing.isEmpty()) {
+            chosen.putAll(lowestPriceSkus(missing));
+        }
+        return chosen;
+    }
+
+    /**
      * 分类筛选范围：一级返回自身 + 全部直接子级；二级返回自身。
      *
      * <p>层级只按 {@code parent_id} 判，不看 {@code level}；{@code hidden} 子级不参与聚合。
@@ -237,7 +327,7 @@ public class ProductAppService {
         }
         List<Long> ids = products.stream().map(Product::getId).toList();
         Map<Long, String> categories = categoryNames(
-            products.stream().map(Product::getCategoryId).filter(java.util.Objects::nonNull).distinct().toList());
+            products.stream().map(Product::getCategoryId).filter(Objects::nonNull).distinct().toList());
         Map<Long, ProductSku> skus = lowestPriceSkus(ids);
 
         List<ProductCardVO> cards = new ArrayList<>(products.size());
@@ -271,6 +361,7 @@ public class ProductAppService {
         card.setReviewCount(product.getReviewCount());
         card.setTagNames(jsonSupport.readList(product.getTagNamesJson(), String.class));
         card.setMainImageFileId(product.getMainImageFileId());
+        card.setMainImageUrl(mediaUrl(product.getMainImageFileId()));
         card.setImageAlt(product.getImageAlt());
         card.setFreeShipping(product.getFreeShipping() != null && product.getFreeShipping() == 1);
         card.setShipHours(product.getShipHours());
@@ -291,7 +382,7 @@ public class ProductAppService {
         // 二级分类的父级可能不在入参里，单独补查一层（v1.5 只有两级，不会递归）。
         Set<Long> missingParents = rows.stream()
             .map(ProductCategory::getParentId)
-            .filter(java.util.Objects::nonNull)
+            .filter(Objects::nonNull)
             .filter(id -> rows.stream().noneMatch(row -> row.getId().equals(id)))
             .collect(Collectors.toCollection(LinkedHashSet::new));
         List<ProductCategory> parents = missingParents.isEmpty()
@@ -364,6 +455,10 @@ public class ProductAppService {
     private static String groupName(String segment) {
         int colon = segment.indexOf(':');
         return colon < 0 ? segment : segment.substring(0, colon);
+    }
+
+    private String mediaUrl(Long fileId) {
+        return fileId == null || fileId == 0 ? null : "/api/v1/shop/media/" + fileId;
     }
 
     private ShopBriefVO shopBrief(Long shopId) {

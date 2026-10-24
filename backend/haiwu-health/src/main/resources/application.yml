@@ -11,6 +11,13 @@ spring:
       config:
         import-check:
           enabled: false
+    openfeign:
+      client:
+        config:
+          default:
+            # §5.1 定稿超时：connect 2s / read 3s。重试不配，保持 Feign 默认 NEVER_RETRY。
+            connect-timeout: 2000
+            read-timeout: 3000
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/haiwu_health?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
@@ -39,6 +46,13 @@ mybatis-plus:
       logic-delete-field: deletedAt
       logic-delete-value: NOW()
       logic-not-delete-value: "null"
+
+# §5.1：内部接口 X-Internal-Token 校验，缺失或不匹配 → HTTP 403 + code 403。
+# health 有两个方向：入站（ai → health 的档案校验/体质回写/方案生成）与出站（health → shop 的商品摘要）。
+# 取值必须与 user/shop/ai 侧同一配置项一致（本地都取 HAIWU_INTERNAL_TOKEN），否则任一方向的跨服务调用全部 403。
+haiwu:
+  internal:
+    token: ${HAIWU_INTERNAL_TOKEN:haiwu-dev-internal-token}
 
 management:
   endpoints:

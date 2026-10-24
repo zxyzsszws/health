@@ -22,7 +22,8 @@ import { homeConfig, listProducts, listShops, recommend } from '@/api/shop-api';
 import { allProductCards, findCard } from '@/api/catalog';
 import { imageFor, sceneFor } from '@/api/shop-assets';
 import { errorMessage } from '@/api/http';
-import { latestAnalysis } from '@/api/ai';
+import { getLatestAnalysis } from '@/api/ai';
+import type { TongueAnalysis } from '@/types/ai';
 import { useReveal } from '@/composables/useReveal';
 import { useCartStore } from '@/stores/cart';
 import { useUserStore } from '@/stores/user';
@@ -31,6 +32,8 @@ import type { HomeFloorVO, ProductCardVO, ShopVO } from '@/types/shop-api';
 
 const user = useUserStore();
 const cart = useCartStore();
+const latestAnalysis = ref<TongueAnalysis | null>(null);
+const analysisError = ref('');
 useReveal();
 
 const orderShortcuts = [
@@ -128,7 +131,7 @@ async function loadShops() {
 
 /* ---------- 体质套组（§7 #12 前端维护，卡片走后端） ---------- */
 function kitImage(skuCode: string) {
-  return imageFor(skuCode, findCard(skuCode)?.imageAlt);
+  return imageFor(skuCode, findCard(skuCode)?.imageAlt, findCard(skuCode)?.mainImageFileId);
 }
 
 async function addKit(ids: string[]) {
@@ -141,6 +144,10 @@ async function addKit(ids: string[]) {
 }
 
 onMounted(() => {
+  if (user.loggedIn) {
+    void getLatestAnalysis().then((value) => { latestAnalysis.value = value; })
+      .catch((e) => { analysisError.value = errorMessage(e); });
+  }
   void allProductCards();
   void loadFloors();
   void loadFeed();
@@ -171,10 +178,13 @@ onMounted(() => {
         </div>
 
         <div class="service-tongue">
-          <p class="st-lead">上次舌象 {{ latestAnalysis.capturedAt.slice(5, 10) }}</p>
-          <p class="st-main">{{ latestAnalysis.syndrome }}</p>
-          <p class="st-meta">分析置信度 {{ latestAnalysis.confidence }} 分</p>
-          <RouterLink to="/ai/tongue" class="btn primary sm block">再拍一张</RouterLink>
+          <template v-if="latestAnalysis">
+            <p class="st-lead">上次自评 {{ latestAnalysis.analyzedAt.slice(5, 10) }}</p>
+            <p class="st-main">{{ latestAnalysis.syndrome }}</p>
+            <p v-if="latestAnalysis.confidence !== null" class="st-meta">判定置信度 {{ latestAnalysis.confidence }} 分</p>
+          </template>
+          <p v-else class="st-meta">{{ analysisError || (user.loggedIn ? '尚无体质自评报告' : '登录后查看体质报告') }}</p>
+          <RouterLink to="/ai/tongue" class="btn primary sm block">体质自评</RouterLink>
         </div>
 
         <div class="service-help">

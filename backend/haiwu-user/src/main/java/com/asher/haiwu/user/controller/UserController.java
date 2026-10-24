@@ -5,6 +5,7 @@ import com.asher.haiwu.user.appservice.UserAppService;
 import com.asher.haiwu.user.dto.UserProfileUpdateRequest;
 import com.asher.haiwu.user.vo.MemberStatsVO;
 import com.asher.haiwu.user.vo.UserProfileVO;
+import com.asher.haiwu.web.auth.RequiresPermission;
 import com.asher.haiwu.web.context.UserContextInterceptor;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -28,18 +29,21 @@ public class UserController {
     private final UserAppService userAppService;
 
     @GetMapping("/me")
+    @RequiresPermission("user:profile:view")
     public ApiResponse<UserProfileVO> me() {
         return ApiResponse.ok(userAppService.me(UserContextInterceptor.current().requireUserId()));
     }
 
     /** 部分更新，{@code data} 返回 null，前端重新拉 me（§4.1.2）。 */
     @PutMapping("/me")
+    @RequiresPermission("user:profile:edit")
     public ApiResponse<Void> updateMe(@Valid @RequestBody UserProfileUpdateRequest request) {
         userAppService.updateMe(UserContextInterceptor.current().requireUserId(), request);
         return ApiResponse.ok(null);
     }
 
     @GetMapping("/member-stats")
+    @RequiresPermission("user:member-stats:view")
     public ApiResponse<MemberStatsVO> memberStats() {
         return ApiResponse.ok(userAppService.memberStats(UserContextInterceptor.current().requireUserId()));
     }

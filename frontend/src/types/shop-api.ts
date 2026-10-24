@@ -31,6 +31,7 @@ export interface ProductCardVO {
   reviewCount: number;
   tagNames: string[];
   mainImageFileId: string;
+  mainImageUrl: string | null;
   imageAlt: string;
   freeShipping: boolean;
   shipHours: number;
@@ -39,6 +40,7 @@ export interface ProductCardVO {
 /** §4.2.3 图集项。`fileId` 恒 `"0"`，按顺序映射到本地场景图。 */
 export interface GalleryImageVO {
   fileId: string;
+  url: string | null;
   alt: string;
   imageType: 'main' | 'scene';
   width: number | null;

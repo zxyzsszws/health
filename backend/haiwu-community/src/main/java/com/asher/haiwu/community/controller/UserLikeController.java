@@ -1,6 +1,11 @@
 package com.asher.haiwu.community.controller;
 
-import com.asher.haiwu.community.service.UserLikeService;
+import com.asher.haiwu.community.appservice.InteractionAppService;
+import com.asher.haiwu.community.dto.InteractionRequest;
+import com.asher.haiwu.common.api.ApiResponse;
+import com.asher.haiwu.web.auth.RequiresPermission;
+import java.util.List;
+import org.springframework.web.bind.annotation.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -13,5 +18,20 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class UserLikeController {
 
-    private final UserLikeService undefinedService;
+    private final InteractionAppService app;
+    @PostMapping
+    @RequiresPermission("community:like:edit")
+    public ApiResponse<Void> like(@RequestBody InteractionRequest request) {
+        app.like(request.targetType(), request.targetId(), true); return ApiResponse.ok(null);
+    }
+    @DeleteMapping
+    @RequiresPermission("community:like:edit")
+    public ApiResponse<Void> unlike(@RequestParam String targetType, @RequestParam Long targetId) {
+        app.like(targetType, targetId, false); return ApiResponse.ok(null);
+    }
+    @GetMapping("/status")
+    @RequiresPermission("community:like:edit")
+    public ApiResponse<List<InteractionAppService.LikeStatus>> status(@RequestParam String targetType, @RequestParam List<Long> targetIds) {
+        return ApiResponse.ok(app.status(targetType, targetIds));
+    }
 }

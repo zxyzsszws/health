@@ -4,6 +4,7 @@ import com.asher.haiwu.client.dto.GrowthGrantRequest;
 import com.asher.haiwu.client.dto.PointBalanceVO;
 import com.asher.haiwu.client.dto.PointsChangeRequest;
 import com.asher.haiwu.client.dto.UserAvailabilityVO;
+import com.asher.haiwu.client.dto.UserBasicsVO;
 import com.asher.haiwu.client.dto.UserBriefVO;
 import com.asher.haiwu.common.api.ErrorCode;
 import com.asher.haiwu.common.exception.BizException;
@@ -205,6 +206,26 @@ public class InternalAppService {
         vo.setPoints(zero(user.getPoints()));
         vo.setGrowthValue(zero(user.getGrowthValue()));
         vo.setChanged(changed);
+        return vo;
+    }
+
+    /**
+     * #7 健康域取建档默认值与年龄派生所需的两个字段（§5.2）。
+     *
+     * <p>与 {@link #pointBalance} 的差异：用户不存在时**返回 {@code null} 而不是 404**。
+     * 调用方是「用户正在打开健康档案页」这个场景，账号刚被物理删除时应当看到「无档案」的
+     * 正常降级，而不是一个 500 错误页——查不到就当作「没有默认值」。
+     */
+    public UserBasicsVO userBasics(Long userId) {
+        User user = userService.getById(userId);
+        if (user == null) {
+            log.info("userBasics：用户不存在，返回 null 供调用方降级 userId={}", userId);
+            return null;
+        }
+        UserBasicsVO vo = new UserBasicsVO();
+        vo.setUserId(user.getId());
+        vo.setGender(user.getGender());
+        vo.setBirthDate(user.getBirthDate());
         return vo;
     }
 

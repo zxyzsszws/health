@@ -24,6 +24,7 @@ public class UserProfileVO {
     private LocalDate birthDate;
     /** v1.5 恒 0（JSON 输出 "0"），前端按 userId 走本地头像映射 */
     private Long avatarFileId;
+    private String avatarUrl;
     private Integer points;
     private Integer growthValue;
     /** BRONZE/SILVER/GOLD（PLATINUM v2 预留，v1.5 不产出） */

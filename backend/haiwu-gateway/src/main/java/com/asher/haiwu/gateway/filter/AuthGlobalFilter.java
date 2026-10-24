@@ -84,7 +84,12 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             .build();
 
         // 2. 免鉴权白名单
-        if (matchesWhitelist(request)) {
+        // 社区公开读允许匿名；携带 token 时仍验签并注入身份，才能补本人点赞/收藏态。
+        // 不把客户端伪造的 X-User-* 头当作可选身份，也不影响登录/媒体等其他白名单。
+        boolean personalizedCommunityRead = request.getMethod() == org.springframework.http.HttpMethod.GET
+            && request.getURI().getPath().startsWith("/api/v1/community/")
+            && request.getHeaders().containsKey(HttpHeaders.AUTHORIZATION);
+        if (matchesWhitelist(request) && !personalizedCommunityRead) {
             return chain.filter(exchange.mutate().request(sanitized).build());
         }
 

@@ -21,6 +21,8 @@ export interface PageResult<T> {
 
 /** `POST /auth/login`、`/auth/refresh` 的 `user` 与 `GET /auth/me` 同形（§2.6）。 */
 export interface AuthUser {
+  avatarFileId: string | null;
+  avatarUrl: string | null;
   id: string;
   nickname: string;
   /** 脱敏展示位：138****6620 */
@@ -33,6 +35,13 @@ export interface AuthUser {
   newAccount: boolean | null;
   /** 仅 /auth/me 返回 true */
   loggedIn: boolean | null;
+  /** 启用角色编码，路由 meta.roles 与菜单过滤据此判定（§2.6） */
+  roles: string[];
+  /**
+   * 角色展开后的权限编码，只读展示用（按钮/入口置灰）。
+   * **不是安全边界**：真正的拦截在下游 `@RequiresPermission`，这里只是不渲染注定 403 的入口。
+   */
+  permissions: string[];
 }
 
 export interface LoginResult {
