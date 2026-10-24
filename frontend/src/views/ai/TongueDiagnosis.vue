@@ -176,14 +176,14 @@ onBeforeUnmount(() => {
 <template>
   <div class="container ai">
     <header class="ai-head">
-      <div><h1>AI 舌诊 · 体质自评</h1><p>当前版本按问卷判定体质倾向，不进行图像识别。结果仅供健康参考，不替代医疗诊断。</p></div>
+      <div><h1>体质自评</h1><p>当前版本按问卷判定体质倾向，不进行图像识别。结果仅供健康参考，不替代医疗诊断。</p></div>
       <RouterLink to="/health" class="btn ghost sm">查看健康档案</RouterLink>
     </header>
     <p v-if="loading" class="card">正在加载问卷与记录…</p>
     <div v-else-if="loadError" class="card" role="alert">{{ loadError }} <button class="btn ghost sm" @click="load">重试</button></div>
     <div v-else class="ai-cols">
       <section class="card capture">
-        <h2>舌象采集（可选）</h2>
+        <h2>本地照片预览（可选，不参与判定）</h2>
         <div class="viewfinder">
           <video v-show="cameraOn" ref="videoEl" playsinline muted></video>
           <img v-if="previewUrl && !cameraOn" :src="previewUrl" alt="本地舌象预览" />
@@ -195,11 +195,11 @@ onBeforeUnmount(() => {
           <button class="btn ghost sm" :disabled="busy" @click="fileEl?.click()">选择照片</button>
           <input ref="fileEl" type="file" accept="image/*" hidden @change="onFile" />
         </div>
-        <p class="note">照片只保留在当前浏览器页面，不会上传、保存或用于图像分析。</p>
+        <p class="note">照片只保留在当前浏览器页面，不会上传、保存或用于图像分析。九维简版量表并不是正式临床诊断量表。</p>
         <ul class="tips"><li v-for="tip in captureSteps" :key="tip">{{ tip }}</li></ul>
         <form v-if="questionnaire" class="questionnaire" @submit.prevent="analyze">
           <h2>{{ questionnaire.title }}</h2>
-          <p class="note">演示级简版量表，非正式临床诊断量表。请按实际情况回答全部题目。</p>
+          <p class="note">九维简版量表，非正式临床诊断量表。请按实际情况回答全部题目。</p>
           <fieldset v-for="item in questionnaire.items" :key="item.code" :disabled="busy">
             <legend>{{ item.text }}</legend>
             <label v-for="(label, index) in questionnaire.scale.labels" :key="index">
@@ -214,7 +214,7 @@ onBeforeUnmount(() => {
       <div class="results">
         <section v-if="latest" class="card verdict">
           <h2>{{ latest.syndrome }}</h2>
-          <p class="note">{{ latest.analyzedAt }} · 问卷自评<span v-if="latest.confidence !== null"> · 置信度 {{ latest.confidence }}</span></p>
+          <p class="note">{{ latest.analyzedAt }} · 问卷自评结果</p>
           <p>{{ latest.summary }}</p>
           <RouterLink class="btn ghost sm" :to="`/ai/report/${latest.id}`">查看完整体质报告</RouterLink>
         </section>

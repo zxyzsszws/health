@@ -28,8 +28,8 @@ const user = useUserStore();
     <main class="blank-body"><RouterView /></main>
 
     <footer class="blank-foot">
-      <p>海屋筹 UI 演示。账号、地址数据由本地 haiwu-user 服务处理；商品、订单与健康数据仍为示例内容。</p>
-      <p class="links"><a>隐私条款</a><span></span><a>用户协议</a><span></span><a>联系客服 400-826-1190</a></p>
+      <p>海屋筹本地联调环境。账号、订单、健康与社区数据由后端保存；支付为模拟渠道，不提供医疗建议。</p>
+      <p class="links">验证码仅用于开发联调，真实短信与在线客服尚未开放。</p>
     </footer>
   </div>
 </template>

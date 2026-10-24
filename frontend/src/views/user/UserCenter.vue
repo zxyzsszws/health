@@ -48,7 +48,8 @@ const groups: { title: string; items: NavItem[] }[] = [
     title: '我的账户',
     items: [
       { label: '总览', icon: 'user-circle', to: '/user', exact: true },
-      { label: '会员资料', icon: 'file-text', to: '', note: '演示环境未开放' },
+      { label: '会员资料', icon: 'file-text', to: '/user/profile' },
+      { label: '登录会话', icon: 'shield-check', to: '/user/sessions' },
     ],
   },
   {
@@ -64,15 +65,15 @@ const groups: { title: string; items: NavItem[] }[] = [
     title: '健康',
     items: [
       { label: '健康档案', icon: 'pulse', to: '/health' },
-      { label: 'AI 舌诊', icon: 'scan', to: '/ai/tongue' },
+      { label: '体质自评', icon: 'scan', to: '/ai/tongue' },
       { label: '调理方案', icon: 'list-checks', to: '/health', noActive: true },
     ],
   },
   {
     title: '服务',
     items: [
-      { label: '联系客服', icon: 'chat-circle', to: '', note: '9:00 至 21:00' },
-      { label: '意见反馈', icon: 'chats-circle', to: '' },
+      { label: '联系客服', icon: 'chat-circle', to: '', note: '本期未开通' },
+      { label: '意见反馈', icon: 'chats-circle', to: '', note: '本期未开通' },
     ],
   },
 ];
@@ -115,7 +116,7 @@ async function logout() {
         </div>
       </div>
       <div class="head-right">
-        <label class="btn ghost sm">{{ uploading ? '正在上传…' : '更换头像' }}<input type="file" accept="image/jpeg,image/png" :disabled="uploading" style="display:none" @change="uploadAvatar" /></label>
+        <label v-if="user.hasPermission('user:profile:edit')" class="btn ghost sm">{{ uploading ? '正在上传…' : '更换头像' }}<input type="file" accept="image/jpeg,image/png" :disabled="uploading" style="display:none" @change="uploadAvatar" /></label>
         <p v-if="uploadError" role="alert">{{ uploadError }}</p>
         <button class="btn ghost sm" type="button" @click="logout">退出登录</button>
         <p class="muted">退出后需重新验证手机号才能查看账号数据</p>

@@ -21,6 +21,7 @@ import { allCategories } from '@/api/catalog';
 import { imageByAlt, imageFor } from '@/api/shop-assets';
 import { errorMessage } from '@/api/http';
 import { useReveal } from '@/composables/useReveal';
+import { useFavorite } from '@/composables/useFavorite';
 import { useCartStore } from '@/stores/cart';
 import { useConfigStore } from '@/stores/config';
 import { useUserStore } from '@/stores/user';
@@ -39,6 +40,8 @@ const loading = ref(true);
 const error = ref('');
 const ready = ref(false);
 
+const favorite = useFavorite('product', () => id.value);
+
 /* ---------- 加载 ---------- */
 async function load() {
   loading.value = true;
@@ -49,6 +52,7 @@ async function load() {
     detail.value = await productDetail(id.value);
     initChoice();
     void loadSimilar();
+    void favorite.refresh();
   } catch (e) {
     error.value = errorMessage(e);
   } finally {
@@ -293,16 +297,20 @@ async function buyNow() {
 }
 
 function contactService() {
-  cart.notify('演示环境没有真实客服会话');
+  cart.notify('在线客服尚未开放，可先查看商品详情与帮助说明');
 }
 
 async function toggleFav() {
   if (!detail.value) return;
-  try {
-    const { setFavorite } = await import('@/api/community');
-    await setFavorite('product', detail.value.id, true);
-    cart.notify('已加入收藏，可在个人中心查看');
-  } catch (e) { cart.notify(errorMessage(e)); }
+  if (!user.loggedIn) {
+    await router.push({ path: '/login', query: { redirect: route.fullPath } });
+    return;
+  }
+  if (await favorite.toggle()) {
+    cart.notify(favorite.active.value ? '已加入收藏，可在个人中心查看' : '已取消收藏');
+  } else if (favorite.error.value) {
+    cart.notify(favorite.error.value);
+  }
 }
 
 /* 换商品时整页复位 */
@@ -417,7 +425,7 @@ watch(id, () => {
             <div class="match-head">
               <h2>体质匹配</h2>
               <RouterLink to="/ai/tongue" class="match-again">
-                <Icon name="scan" :size="13" /> 重测舌象
+                <Icon name="scan" :size="13" /> 体质自评
               </RouterLink>
             </div>
             <ul class="match-rows">
@@ -430,7 +438,7 @@ watch(id, () => {
                 <p class="bar"><i :style="{ width: `${m.score}%` }"></i></p>
               </li>
             </ul>
-            <p class="match-note">匹配度来自你的舌象读取结果，仅作选购参考，不构成诊疗建议。</p>
+            <p class="match-note">此处为商品配置的体质适配信息，不是依据个人照片生成的匹配结果；仅作选购参考，不构成诊疗建议。</p>
           </div>
 
           <div v-if="detail.skuGroups.length" class="skus">
@@ -512,10 +520,12 @@ watch(id, () => {
             <button
               class="icon-btn act-fav"
               type="button"
-              aria-label="收藏商品"
+              :aria-pressed="favorite.active.value"
+              :disabled="favorite.busy.value"
+              :aria-label="favorite.active.value ? '取消收藏商品' : '收藏商品'"
               @click="toggleFav"
             >
-              <Icon name="star" :size="17" />
+              <Icon name="star" :size="17" :weight="favorite.active.value ? 'fill' : 'regular'" />
             </button>
             <button class="act-text" type="button" @click="contactService">
               <Icon name="chats-circle" :size="16" />
@@ -525,7 +535,7 @@ watch(id, () => {
 
           <p class="assure-line">
             <Icon name="shield-check" :size="14" />
-            安心买：批次检验随单 · 7 天无理由 · 隐私包装发货
+            商品信息与价格以服务端数据为准；售后与发票开具流程尚未开放
             <span class="al-sep"></span>
             <template v-if="user.loggedIn">积分 <b class="num">{{ user.points }}</b>，结算可抵扣</template>
             <template v-else><RouterLink to="/login">登录</RouterLink>后可用积分抵扣</template>
@@ -538,7 +548,7 @@ watch(id, () => {
         <header class="sec-head">
           <div>
             <h2>商品亮点</h2>
-            <p>由{{ detail.brandName }}供货，页面文案与商品同批校对</p>
+            <p>由{{ detail.brandName }}供货，商品信息以服务端数据为准</p>
           </div>
         </header>
         <ul class="hi-list">
@@ -631,7 +641,7 @@ watch(id, () => {
         <header class="sec-head">
           <div>
             <h2>同类推荐</h2>
-            <p>同在「{{ detail.categoryName }}」分类下被一起浏览</p>
+            <p>与「{{ detail.categoryName }}」同分类的其他在售商品</p>
           </div>
           <RouterLink :to="`/shop/list?cat=${categoryId}`" class="sec-link">
             更多同类 <Icon name="arrow-right" :size="13" />

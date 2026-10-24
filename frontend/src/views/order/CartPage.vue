@@ -9,7 +9,7 @@ import { errorMessage } from '@/api/http';
  * - **金额只认 `summary`**：商品总额 / 运费 / 实付 / 包邮差额全部由服务端算好，
  *   前端不再乘加，也不再有 199/8 的硬编码。
  * - 写接口全部返回 `data: null`，所以每个动作都由 store 内部串行执行后重拉整车。
- * - 收藏在 v1.5 没有接口（§7 #2 / `8208`），「移入收藏」只提示，**不删行**。
+ * - 「移入收藏」走 community 的 product 收藏（v1.5 已落地），写入成功后**不删行**。
  */
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -89,6 +89,10 @@ function lineImage(line: CartLineVO) {
 }
 
 async function moveToFavorite(line: CartLineVO) {
+  if (!user.loggedIn) {
+    void router.push({ name: 'login', query: { redirect: '/cart' } });
+    return;
+  }
   try {
     const { setFavorite } = await import('@/api/community');
     await setFavorite('product', line.productId, true);

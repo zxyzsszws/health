@@ -56,7 +56,7 @@ onMounted(() => {
   }).catch(error => { favoritesError.value = errorMessage(error); });
 });
 
-const todos = computed(() => [
+const todos = computed<{ label: string; to: string; count: number; icon: string; disabled?: boolean }[]>(() => [
   {
     label: '待付款',
     to: '/user/orders?status=pending_pay',
@@ -75,8 +75,8 @@ const todos = computed(() => [
     count: stats.value?.orderCount?.pendingRecv ?? 0,
     icon: 'truck',
   },
-  // 售后未开通（8201），固定 0；保留入口是为了不和运营侧的说法冲突
-  { label: '退款售后', to: '/user/orders', count: 0, icon: 'first-aid' },
+  // 售后未开通（8201），固定 0；入口保留但明确标注，不把跳转订单页当作售后
+  { label: '退款售后', to: '/user/orders', count: 0, icon: 'first-aid', disabled: true },
 ]);
 
 const currentLevelName = computed(() => stats.value?.currentLevel.name ?? user.level ?? '普通卡');
@@ -110,13 +110,14 @@ const { cards: favProducts } = useCards(favIds);
         <RouterLink class="more" to="/user/orders">全部订单<Icon name="arrow-right" :size="14" /></RouterLink>
       </div>
       <div class="todo-row">
-        <RouterLink v-for="t in todos" :key="t.label" :to="t.to" class="todo">
+        <RouterLink v-for="t in todos" :key="t.label" :to="t.to" class="todo" :class="{ off: t.disabled }">
           <Icon class="todo-icon" :name="t.icon" :size="18" />
           <p class="todo-count">
             <span v-if="t.count > 0" class="num">{{ t.count }}</span>
             <span v-else class="none">无</span>
           </p>
           <p class="todo-label">{{ t.label }}</p>
+          <em v-if="t.disabled" class="todo-note">未开通</em>
         </RouterLink>
       </div>
     </section>
@@ -124,7 +125,7 @@ const { cards: favProducts } = useCards(favIds);
     <section class="card ov-block reveal" aria-labelledby="lv-h">
       <div class="sec-head">
         <h2 id="lv-h">会员进度</h2>
-        <RouterLink class="more" to="/user">积分说明<Icon name="arrow-right" :size="14" /></RouterLink>
+        <span class="more-note">成长值由服务端管理</span>
       </div>
 
       <p v-if="statsError" class="stats-error" role="alert">
@@ -140,7 +141,8 @@ const { cards: favProducts } = useCards(favIds);
           <span v-if="nextLevel" class="gap">
             还差 {{ gap }} 成长值升级{{ nextLevel.name }}
           </span>
-          <span v-else class="gap">已是最高等级</span>
+          <span v-else-if="stats" class="gap">已是最高等级</span>
+          <span v-else class="gap">会员信息加载中…</span>
         </div>
         <div
           v-if="nextLevel"
@@ -176,7 +178,6 @@ const { cards: favProducts } = useCards(favIds);
       <div v-else class="tongue">
         <div class="tg-main">
           <p class="tg-syn">{{ latestAnalysis.syndrome }}</p>
-          <p v-if="latestAnalysis.confidence !== null" class="tg-conf">体质倾向判定置信度 <b class="num">{{ latestAnalysis.confidence }}%</b></p>
           <p class="tg-line">{{ latestAnalysis.summary }}</p>
         </div>
         <div class="tg-act">
@@ -216,7 +217,7 @@ const { cards: favProducts } = useCards(favIds);
         <RouterLink class="more" to="/user/favorites">我的收藏<Icon name="arrow-right" :size="14" /></RouterLink>
       </div>
       <p v-if="favoritesError" role="alert">{{ favoritesError }}</p>
-      <p v-else-if="!favProducts.length">暂无可展示的商品收藏。</p>
+      <p v-else-if="!favProducts.length" class="stats-loading">暂无商品收藏，可在商品详情页点击星标收藏。</p>
       <div class="fav-grid">
         <ProductCard v-for="p in favProducts" :key="p.id" :product="p" compact />
       </div>
@@ -261,6 +262,11 @@ const { cards: favProducts } = useCards(favIds);
   }
 }
 
+.more-note {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
 .todo-row {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -295,6 +301,23 @@ const { cards: favProducts } = useCards(favIds);
   .todo-label {
     color: var(--ink-2);
     font-size: 13px;
+  }
+
+  .todo-note {
+    color: var(--ink-3);
+    font-size: 11px;
+    font-style: normal;
+  }
+
+  &.off {
+    .todo-icon {
+      color: var(--ink-3);
+    }
+
+    &:hover {
+      border-color: var(--line);
+      background: var(--surface-2);
+    }
   }
 
   &:hover {

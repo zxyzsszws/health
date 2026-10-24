@@ -7,6 +7,18 @@ export default [
     meta: { nav: 'user', auth: true, title: '个人中心' },
     children: [
       {
+        path: 'profile',
+        name: 'user-profile',
+        component: () => import('@/views/user/UserProfile.vue'),
+        meta: { nav: 'user', auth: true, title: '会员资料' },
+      },
+      {
+        path: 'sessions',
+        name: 'user-sessions',
+        component: () => import('@/views/user/UserSessions.vue'),
+        meta: { nav: 'user', auth: true, title: '登录会话' },
+      },
+      {
         path: '',
         name: 'user-overview',
         component: () => import('@/views/user/UserOverview.vue'),

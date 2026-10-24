@@ -220,11 +220,11 @@ async function reBuy() {
 }
 
 function review() {
-  cart.notify('评价功能本期未开通（8208）');
+  cart.notify('商品评价功能本期未开通（8208）');
 }
 
 function invoiceTip() {
-  cart.notify('发票为订单快照，开具流程本期未开通');
+  cart.notify('发票抬头为下单时快照，开票流程本期未开通');
 }
 
 /* ---------- 派生展示 ---------- */

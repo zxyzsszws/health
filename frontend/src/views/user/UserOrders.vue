@@ -216,7 +216,7 @@ async function reBuy(o: OrderCardListVO) {
 }
 
 function review(o: OrderCardListVO) {
-  cart.notify(`${o.orderNo} 的评价功能本期未开通（8208）`);
+  cart.notify(`${o.orderNo} 的商品评价功能本期未开通（8208）`);
 }
 
 function badgeClass(s: OrderStatus) {

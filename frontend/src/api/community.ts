@@ -38,4 +38,4 @@ export const setLike = (targetType: 'post' | 'comment', targetId: string, on: bo
 export const setFavorite = (targetType: TargetType, targetId: string, on: boolean) => on
   ? http.post<void>(`${BASE}/user-favorite`, { targetType, targetId })
   : http.delete<void>(`${BASE}/user-favorite`, { params: { targetType, targetId } });
-export const listFavorites = (targetType: TargetType, page = 1) => http.get<PageResult<Favorite>>(`${BASE}/user-favorite`, { params: { targetType, page } });
+export const listFavorites = (targetType: TargetType, page = 1, pageSize = 20) => http.get<PageResult<Favorite>>(`${BASE}/user-favorite`, { params: { targetType, page, pageSize } });

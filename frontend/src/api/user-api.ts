@@ -1,6 +1,5 @@
 /**
- * 用户域接口（API接口文档.md §4.1）。店铺 / 健康 / AI / 社区四个后端尚未实现，
- * 仍由 `src/api/{shop,health,ai,community}.ts` 的 mock 提供，本文件不覆盖它们。
+ * 用户域真实接口（API接口文档.md §4.1）；其他域在各自 API 模块中接入。
  */
 import { http } from './http';
 import type {
@@ -11,6 +10,8 @@ import type {
   RegionVO,
   SysConfigPublic,
   UserSession,
+  UserProfile,
+  UserProfileUpdate,
 } from '@/types/api';
 
 // ---------------------------------------------------------------- 地址 §4.1.4
@@ -61,12 +62,11 @@ export function memberStats(): Promise<MemberStats> {
   return http.get<MemberStats>('/v1/user/user/member-stats');
 }
 
-export function updateProfile(payload: {
-  nickname?: string;
-  gender?: number;
-  birthDate?: string;
-  email?: string;
-}): Promise<void> {
+export function getProfile(): Promise<UserProfile> {
+  return http.get<UserProfile>('/v1/user/user/me');
+}
+
+export function updateProfile(payload: UserProfileUpdate): Promise<void> {
   return http.put<void>('/v1/user/user/me', payload);
 }
 

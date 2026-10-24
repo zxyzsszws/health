@@ -472,7 +472,7 @@ async function submit() {
               <p v-if="companyTouched && companyErrors.taxNo" class="field-err">{{ companyErrors.taxNo }}</p>
             </div>
           </div>
-          <p v-else class="f-note">发票随订单开具，{{ invoiceText === '不需要发票' ? '后续可在订单详情补开' : '开票信息：' + invoiceText }}。</p>
+          <p v-else class="f-note">发票信息随订单保存为快照；开票流程尚未开放，{{ invoiceText === '不需要发票' ? '可稍后在订单详情查看' : '当前仅为抬头登记：' + invoiceText }}。</p>
         </section>
 
         <section class="card block reveal">

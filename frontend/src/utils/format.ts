@@ -21,3 +21,13 @@ export function num(value: string | number | null | undefined): number {
   const n = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(n) ? n : 0;
 }
+
+/**
+ * `LocalDateTime` 序列化成 ISO 字符串（`2026-10-24T09:30:00`），展示时去掉 `T`
+ * 并截到分钟。空值回落到 `—`，不要让模板里出现 `null`。
+ */
+export function dateTime(value: string | null | undefined): string {
+  if (!value) return '—';
+  const text = value.replace('T', ' ');
+  return text.length > 16 ? text.slice(0, 16) : text;
+}

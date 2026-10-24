@@ -33,7 +33,7 @@ const isRegister = computed(() => route.query.mode === 'register');
 const redirect = computed(() => (typeof route.query.redirect === 'string' ? route.query.redirect : '/user'));
 
 const mode = ref<Mode>('code');
-const phone = ref('13800136620');
+const phone = ref('');
 const code = ref('');
 const agreed = ref(false);
 const sending = ref(false);
@@ -123,7 +123,7 @@ function fillExample() {
   agreed.value = true;
   touched.value = false;
   formError.value = '';
-  hint.value = '示例手机号已填入：先点「获取验证码」，再从后端日志取 6 位码';
+  hint.value = '测试手机号已填入：先点「获取验证码」，再从后端日志取 6 位码';
 }
 
 function switchMode(next: Mode) {
@@ -151,22 +151,22 @@ async function signOut() {
       </div>
       <div class="pitch-copy">
         <p class="eyebrow"><Icon name="sparkle" :size="13" />海屋筹 · 体质化选品</p>
-        <h1>登录后可同步<br />舌象记录与调理方案</h1>
+        <h1>登录后可查看<br />健康记录与调理方案</h1>
         <ul class="pitch-list">
           <li>
             <Icon name="scan" :size="15" />
-            <span>舌象判定与历史趋势，换设备也能接着看</span>
+            <span>问卷自评与历史趋势，数据由账号关联保存</span>
           </li>
           <li>
             <Icon name="shield-check" :size="15" />
-            <span>健康数据仅用于选品，不做广告画像</span>
+            <span>本人健康档案按登录账号隔离</span>
           </li>
           <li>
             <Icon name="truck" :size="15" />
-            <span>{{ freeShippingText }}，批次检测报告随单</span>
+            <span>{{ freeShippingText }}，运费以结算预览为准</span>
           </li>
         </ul>
-        <p class="pitch-note">演示环境不发送真实短信，验证码打印在 haiwu-user 服务日志里（[DEV-CODE]）。</p>
+        <p class="pitch-note">开发环境不发送真实短信，验证码打印在 haiwu-user 服务日志里（[DEV-CODE]）。</p>
       </div>
     </aside>
 
@@ -311,7 +311,7 @@ async function signOut() {
 
         <button class="demo" type="button" @click="fillExample">
           <Icon name="seal-check" :size="14" />
-          <span>填入示例手机号</span>
+          <span>填入测试手机号</span>
         </button>
 
         <div class="alt">
@@ -323,12 +323,12 @@ async function signOut() {
           <button class="alt-btn" type="button" aria-disabled="true">
             <span class="alt-ico"><Icon name="scan" :size="17" /></span>
             <span class="alt-name">扫码登录</span>
-            <em>演示未开通</em>
+            <em>本期未开通</em>
           </button>
           <button class="alt-btn" type="button" aria-disabled="true">
             <span class="alt-ico"><Icon name="user-focus" :size="17" /></span>
             <span class="alt-name">刷脸登录</span>
-            <em>演示未开通</em>
+            <em>本期未开通</em>
           </button>
         </div>
 

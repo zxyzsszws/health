@@ -11,6 +11,7 @@ import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import { productDetail } from '@/api/shop-api';
+import { allCategories } from '@/api/catalog';
 import { imageFor } from '@/api/shop-assets';
 import { errorMessage } from '@/api/http';
 import { useReveal } from '@/composables/useReveal';
@@ -30,6 +31,7 @@ async function load() {
   detail.value = null;
   try {
     detail.value = await productDetail(id.value);
+    void resolveCategory();
   } catch (e) {
     error.value = errorMessage(e);
   } finally {
@@ -45,6 +47,37 @@ const image = computed(() =>
   detail.value ? imageFor(detail.value.skuCode, detail.value.imageAlt, detail.value.mainImageFileId) : ''
 );
 
+/**
+ * `keyword` 只模糊 `name` + `subtitle`（§4.2.1），分类名搜不到商品。
+ * 所以面包屑里的分类链接先用分类树把名字翻回 id，再按 `categoryId` 过滤。
+ */
+const categoryId = ref('');
+
+async function resolveCategory() {
+  const name = detail.value?.categoryName;
+  if (!name) return;
+  try {
+    const tree = await allCategories();
+    for (const root of tree) {
+      if (root.name === name) {
+        categoryId.value = root.id;
+        return;
+      }
+      const sub = (root.children ?? []).find((child) => child.name === name);
+      if (sub) {
+        categoryId.value = sub.id;
+        return;
+      }
+    }
+  } catch {
+    categoryId.value = '';
+  }
+}
+
+const categoryLink = computed(() => (categoryId.value ? `/shop/list?cat=${categoryId.value}` : '/shop/list'));
+
+watch(id, () => void resolveCategory(), { immediate: true });
+
 /* ---------- 标签（真实数据；`sentiment` 已改为 positive/neutral/negative） ---------- */
 const activeTag = ref('');
 const tags = computed<ReviewTagVO[]>(() => detail.value?.reviewTags ?? []);
@@ -58,6 +91,7 @@ function toggleTag(name: string) {
 
 watch(id, () => {
   activeTag.value = '';
+  categoryId.value = '';
 });
 </script>
 
@@ -66,7 +100,7 @@ watch(id, () => {
     <nav v-if="detail" class="crumbs" aria-label="面包屑">
       <RouterLink to="/shop">商城首页</RouterLink>
       <Icon name="caret-right" :size="12" />
-      <RouterLink :to="`/shop/list?q=${encodeURIComponent(detail.categoryName)}`">
+      <RouterLink :to="categoryLink">
         {{ detail.categoryName }}
       </RouterLink>
       <Icon name="caret-right" :size="12" />

@@ -79,7 +79,7 @@ onMounted(async () => {
             <div class="flyout-foot">
               <RouterLink to="/ai/tongue">
                 <Icon name="scan" :size="15" />
-                <span>不确定该买什么，先拍一张舌象</span>
+                <span>了解体质倾向，可先完成九维问卷</span>
               </RouterLink>
             </div>
           </div>

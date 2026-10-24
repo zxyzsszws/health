@@ -27,7 +27,7 @@ const navs = [
   { label: '全部商品', to: '/shop/list', nav: 'list' },
   { label: '购物车', to: '/cart', nav: 'cart' },
   { label: '健康档案', to: '/health', nav: 'health' },
-  { label: 'AI 舌诊', to: '/ai/tongue', nav: 'ai' },
+  { label: '体质自评', to: '/ai/tongue', nav: 'ai' },
   { label: '养生社区', to: '/community', nav: 'community' },
   { label: '个人中心', to: '/user', nav: 'user' },
 ];
@@ -73,7 +73,7 @@ onBeforeUnmount(() => observer?.disconnect());
       <div class="container utility-inner">
         <p class="utility-note">
           <Icon name="seal-check" :size="15" />
-          <span>中医养生与家庭健康监测，健康数据仅本机与你的账号可读</span>
+          <span>日常健康记录与问卷自评，个人档案按登录账号隔离</span>
         </p>
         <nav class="utility-links">
           <template v-if="user.loggedIn">
@@ -83,14 +83,14 @@ onBeforeUnmount(() => observer?.disconnect());
             <span class="sep"></span>
             <RouterLink to="/user/orders">我的订单</RouterLink>
             <span class="sep"></span>
-            <RouterLink to="/community">消息</RouterLink>
+            <RouterLink to="/community">养生社区</RouterLink>
           </template>
           <template v-else>
             <RouterLink to="/login">登录</RouterLink>
             <span class="sep"></span>
             <RouterLink to="/login?mode=register">注册</RouterLink>
             <span class="sep"></span>
-            <RouterLink to="/shop">领券中心</RouterLink>
+            <RouterLink to="/shop/list">浏览商品</RouterLink>
           </template>
           <span class="sep"></span>
           <button class="theme-btn" type="button" @click="user.toggleTheme()">
@@ -116,7 +116,7 @@ onBeforeUnmount(() => observer?.disconnect());
             <input
               v-model="keyword"
               type="search"
-              placeholder="搜索商品、体质或症状"
+              placeholder="搜索商品名称、品牌或关键词"
               aria-label="搜索商品"
               @focus="suggestOpen = true"
               @blur="suggestOpen = false"
@@ -196,38 +196,38 @@ onBeforeUnmount(() => observer?.disconnect());
     <footer class="site-foot">
       <div class="container">
         <ul class="assure">
-          <li><Icon name="shield-check" :size="20" /><span><strong>正品溯源</strong>批次检验报告随单</span></li>
-          <li><Icon name="truck" :size="20" /><span><strong>{{ freeShippingText }}</strong>自营仓 24 小时发出</span></li>
-          <li><Icon name="arrows-clockwise" :size="20" /><span><strong>7 天无理由</strong>拆封可退</span></li>
-          <li><Icon name="first-aid" :size="20" /><span><strong>健康数据加密</strong>不用于广告画像</span></li>
+          <li><Icon name="shield-check" :size="20" /><span><strong>商品信息</strong>以服务端数据为准</span></li>
+          <li><Icon name="truck" :size="20" /><span><strong>{{ freeShippingText }}</strong>运费以结算预览为准</span></li>
+          <li><Icon name="arrows-clockwise" :size="20" /><span><strong>开发联调</strong>模拟支付，不真实扣款</span></li>
+          <li><Icon name="first-aid" :size="20" /><span><strong>个人档案</strong>登录后仅查看本人记录</span></li>
         </ul>
         <div class="foot-cols">
           <div class="foot-brand">
             <span class="brand-mark"><BrandLogo :size="24" /></span>
             <p>海屋筹</p>
-            <small>把体质判断、日常调理与选购放在同一处。<br />客服 400-826-1190，9:00 至 21:00。</small>
+            <small>把体质自评、日常记录与选购放在同一处。<br />不提供医疗诊断，在线客服尚未开放。</small>
           </div>
           <div class="foot-links">
             <section>
               <h4>选购</h4>
-              <a>养生茶饮</a><a>滋补膏粉</a><a>艾灸理疗</a><a>智能监测</a>
+              <RouterLink to="/shop/list?cat=1">养生茶饮</RouterLink><RouterLink to="/shop/list?cat=4">滋补膏粉</RouterLink><RouterLink to="/shop/list?cat=3">艾灸理疗</RouterLink><RouterLink to="/shop/list?cat=5">家庭监测</RouterLink>
             </section>
             <section>
               <h4>服务</h4>
-              <a>体质测评</a><a>AI 舌诊</a><a>调理方案</a><a>随访提醒</a>
+              <RouterLink to="/ai/tongue">体质自评</RouterLink><RouterLink to="/health">健康档案与方案</RouterLink><RouterLink to="/community">养生社区</RouterLink><span>随访提醒（未开放）</span>
             </section>
             <section>
               <h4>帮助</h4>
-              <a>配送与自提</a><a>退换货</a><a>发票</a><a>企业采购</a>
+              <RouterLink to="/user/orders">订单与发票信息</RouterLink><RouterLink to="/user/addresses">收货地址</RouterLink><span>退换货（未开放）</span><span>企业采购（未开放）</span>
             </section>
             <section>
               <h4>关于</h4>
-              <a>严选标准</a><a>数据来源</a><a>隐私条款</a><a>联系我们</a>
+              <span>本地开发联调环境</span><span>商品由种子数据提供</span><span>真实短信尚未接入</span><span>不提供医疗建议</span>
             </section>
           </div>
         </div>
         <p class="foot-legal">
-          本站为 UI 演示，商品、订单与健康数据均为示例内容，不提供真实医疗建议。
+          当前页面连接真实后端；账号、订单、健康记录与社区内容会持久化。商品素材为本地示例图，支付为模拟渠道，不提供医疗建议。
         </p>
       </div>
     </footer>

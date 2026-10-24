@@ -86,7 +86,6 @@ onBeforeUnmount(() => { generation++; });
         <h1>{{ detail.syndrome }}</h1>
         <p class="note">采集于 {{ record?.captureTime }} · 判定于 {{ detail.analyzedAt }}</p>
         <p v-if="record?.environment" class="note">{{ record.environment.device || '未记录设备' }} · {{ record.environment.light || '未记录光线' }}</p>
-        <p v-if="detail.confidence !== null">置信度：{{ detail.confidence }}</p>
         <p class="summary">{{ detail.summary }}</p>
         <RouterLink class="btn ghost sm" to="/ai/tongue">重新自评</RouterLink>
       </section>
@@ -102,7 +101,7 @@ onBeforeUnmount(() => { generation++; });
             <ul v-if="detail.causes.length" class="causes"><li v-for="cause in detail.causes" :key="cause.cause"><strong>{{ cause.cause }}</strong><p class="note">{{ cause.evidence }}</p></li></ul>
             <p v-else class="note">本次未判定偏颇体质。</p>
             <p class="summary">{{ detail.suggestion }}</p>
-            <p class="disclaim">当前为演示级简版问卷结果，不是医疗诊断；身体不适或指标异常请及时就医。</p>
+            <p class="disclaim">当前为问卷自评结果，不是医疗诊断；身体不适或指标异常请及时就医。</p>
           </section>
           <section class="card block">
             <h2>舌象特征</h2>

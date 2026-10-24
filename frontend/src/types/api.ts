@@ -141,6 +141,33 @@ export interface UserSession {
   createdAt: string;
 }
 
+export interface UserProfile {
+  id: string;
+  username: string | null;
+  nickname: string;
+  phone: string;
+  email: string | null;
+  gender: number;
+  birthDate: string | null;
+  avatarFileId: string;
+  avatarUrl: string | null;
+  points: number;
+  growthValue: number;
+  levelCode: string;
+  levelName: string;
+  registerSource: string;
+  status: number;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface UserProfileUpdate {
+  nickname?: string;
+  gender?: number;
+  birthDate?: string;
+  email?: string;
+}
+
 /** `GET /sys-config/public`：金额类是 string（§1.4），阈值类是 number。 */
 export interface SysConfigPublic {
   freeShippingThreshold: string;

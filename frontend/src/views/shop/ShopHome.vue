@@ -3,8 +3,7 @@
  * 商城首页（§8.1 `/shop`）。
  *
  * 数据来源全部切真：
- * - 运营位 `banners` / `promoTiles` / `quickEntries` / `constitutionKits` 是**前端自有内容**
- *   （§7 #15 Banner 无表、§7 #12 无套组表），仍从 `@/api/shop` 取。
+ * - Banner 为静态内容；快捷入口 key 跟随 home-config；套组为空时不制造搭配或合计价。
  * - 楼层标题与分类 id 来自 `GET /shop/product/home-config`，楼层商品走 `GET /shop/product?categoryId=`。
  * - 「猜你喜欢」走 `GET /shop/product/recommend`，加载更多退化为按页追加列表。
  * - 入驻品牌走 `GET /shop/shop`（v1.5 种子 1 家），跳转用数字主键。
@@ -17,17 +16,15 @@ import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
 import CategoryRail from '@/components/CategoryRail.vue';
 import BannerCarousel from '@/components/BannerCarousel.vue';
-import { constitutionKits, promoTiles, quickEntries } from '@/api/shop';
-import { homeConfig, listProducts, listShops, recommend } from '@/api/shop-api';
-import { allProductCards, findCard } from '@/api/catalog';
-import { imageFor, sceneFor } from '@/api/shop-assets';
+import { promoTiles, quickEntries } from '@/api/shop';
+import { constitutionKit, homeConfig, listProducts, listShops, recommend } from '@/api/shop-api';
+import { sceneFor } from '@/api/shop-assets';
 import { errorMessage } from '@/api/http';
 import { getLatestAnalysis } from '@/api/ai';
 import type { TongueAnalysis } from '@/types/ai';
 import { useReveal } from '@/composables/useReveal';
 import { useCartStore } from '@/stores/cart';
 import { useUserStore } from '@/stores/user';
-import { yuan } from '@/utils/format';
 import type { HomeFloorVO, ProductCardVO, ShopVO } from '@/types/shop-api';
 
 const user = useUserStore();
@@ -40,29 +37,41 @@ const orderShortcuts = [
   { label: '待付款', icon: 'clock', to: '/user/orders?status=pending_pay' },
   { label: '待发货', icon: 'package', to: '/user/orders?status=pending_ship' },
   { label: '待收货', icon: 'truck', to: '/user/orders?status=pending_recv' },
-  { label: '退换售后', icon: 'arrows-clockwise', to: '/user/orders' },
+  { label: '全部订单', icon: 'list-checks', to: '/user/orders' },
 ];
 
-const floorKeywords = ['祛湿', '补气', '助眠', '控糖', '艾灸'];
+/** 首层快捷词必须能在 `keyword` 模糊匹配（name + subtitle）下命中商品，否则会跳到空列表。 */
+const floorKeywords = ['陈皮', '枸杞', '足浴', '灵芝', '血压'];
 
 /* ---------- 楼层：标题 + 分类 id 由 home-config 下发 ---------- */
 const floors = ref<HomeFloorVO[]>([]);
 const floorProducts = ref<ProductCardVO[][]>([]);
 const homeLoading = ref(true);
 const homeError = ref('');
+const entryKeys = ref<string[]>([]);
+const shownEntries = computed(() => quickEntries.filter(entry => entryKeys.value.includes(entry.key)));
+const kitProducts = ref<ProductCardVO[]>([]);
+const kitLoading = ref(true);
+const kitError = ref('');
+async function loadKits() {
+  kitLoading.value = true; kitError.value = '';
+  try { kitProducts.value = await constitutionKit(); }
+  catch (e) { kitError.value = errorMessage(e); }
+  finally { kitLoading.value = false; }
+}
 
 async function loadFloors() {
   homeLoading.value = true;
   homeError.value = '';
   try {
     const config = await homeConfig();
+    entryKeys.value = config.quickEntries ?? [];
     floors.value = config.floors ?? [];
     floorProducts.value = await Promise.all(
       floors.value.map((f) =>
         f.categoryIds.length
-          ? listProducts({ categoryId: f.categoryIds[0], page: 1, pageSize: 5 })
-              .then((p) => p.records)
-              .catch(() => [])
+          ? Promise.all(f.categoryIds.map(categoryId => listProducts({ categoryId, page: 1, pageSize: 5 })))
+              .then(pages => [...new Map(pages.flatMap(p => p.records).map(p => [p.id, p])).values()].slice(0, 5))
           : Promise.resolve([])
       )
     );
@@ -77,39 +86,45 @@ async function loadFloors() {
 const FEED_PAGE_SIZE = 10;
 const feed = ref<ProductCardVO[]>([]);
 const feedTotal = ref(0);
-const feedPage = ref(1);
+const feedPage = ref(0);
 const feedLoading = ref(true);
 const feedMore = ref(false);
+const feedError = ref('');
 
 async function loadFeed() {
   feedLoading.value = true;
+  feedError.value = '';
+  feedPage.value = 0;
   try {
     const first = await recommend(8);
     feed.value = first;
     // recommend 没有 total，用列表总数决定「还有没有」
     const page = await listProducts({ page: 1, pageSize: 1 });
     feedTotal.value = page.total;
-  } catch {
+  } catch (e) {
     feed.value = [];
     feedTotal.value = 0;
+    feedError.value = errorMessage(e);
   } finally {
     feedLoading.value = false;
   }
 }
 
-const feedEnd = computed(() => feedTotal.value > 0 && feed.value.length >= feedTotal.value);
+const feedEnd = computed(() => !feedLoading.value && feed.value.length >= feedTotal.value);
 
 async function loadMore() {
   if (feedMore.value || feedEnd.value) return;
   feedMore.value = true;
   try {
-    feedPage.value += 1;
-    const page = await listProducts({ page: feedPage.value, pageSize: FEED_PAGE_SIZE });
+    const nextPage = feedPage.value + 1;
+    const page = await listProducts({ page: nextPage, pageSize: FEED_PAGE_SIZE });
+    feedPage.value = nextPage;
+    feedTotal.value = page.total;
     const seen = new Set(feed.value.map((p) => p.id));
     const fresh = page.records.filter((p) => !seen.has(p.id));
     feed.value = [...feed.value, ...fresh];
     // 追加到空页说明已经没有更多，直接标记到底
-    if (!fresh.length) feedTotal.value = feed.value.length;
+    if (!page.records.length) feedTotal.value = feed.value.length;
   } catch (e) {
     cart.notify(errorMessage(e));
   } finally {
@@ -129,26 +144,12 @@ async function loadShops() {
   }
 }
 
-/* ---------- 体质套组（§7 #12 前端维护，卡片走后端） ---------- */
-function kitImage(skuCode: string) {
-  return imageFor(skuCode, findCard(skuCode)?.imageAlt, findCard(skuCode)?.mainImageFileId);
-}
-
-async function addKit(ids: string[]) {
-  for (const code of ids) {
-    const card = findCard(code);
-    if (!card?.skuId) continue;
-    const ok = await cart.add(card.skuId);
-    if (ok) cart.notify(`${card.name} 已加入购物车`);
-  }
-}
-
 onMounted(() => {
   if (user.loggedIn) {
     void getLatestAnalysis().then((value) => { latestAnalysis.value = value; })
       .catch((e) => { analysisError.value = errorMessage(e); });
   }
-  void allProductCards();
+  void loadKits();
   void loadFloors();
   void loadFeed();
   void loadShops();
@@ -162,7 +163,7 @@ onMounted(() => {
       <div class="hero-stage"><BannerCarousel /></div>
       <aside class="service">
         <div class="service-user">
-          <span class="avatar">{{ user.nickname.slice(0, 1) }}</span>
+          <span class="avatar"><img v-if="user.profile?.avatarUrl" :src="user.profile.avatarUrl" alt="头像" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" /><template v-else>{{ user.nickname.slice(0, 1) || '?' }}</template></span>
           <div class="service-id">
             <p class="service-name">你好，{{ user.nickname }}</p>
             <p class="service-sub">{{ user.level }} · <span class="num">{{ user.points }}</span> 积分</p>
@@ -181,7 +182,6 @@ onMounted(() => {
           <template v-if="latestAnalysis">
             <p class="st-lead">上次自评 {{ latestAnalysis.analyzedAt.slice(5, 10) }}</p>
             <p class="st-main">{{ latestAnalysis.syndrome }}</p>
-            <p v-if="latestAnalysis.confidence !== null" class="st-meta">判定置信度 {{ latestAnalysis.confidence }} 分</p>
           </template>
           <p v-else class="st-meta">{{ analysisError || (user.loggedIn ? '尚无体质自评报告' : '登录后查看体质报告') }}</p>
           <RouterLink to="/ai/tongue" class="btn primary sm block">体质自评</RouterLink>
@@ -189,13 +189,13 @@ onMounted(() => {
 
         <div class="service-help">
           <Icon name="stethoscope" :size="15" />
-          <span>调理顾问 9:00 至 21:00</span>
+          <span>在线问诊与客服会话尚未开放</span>
         </div>
       </aside>
     </section>
 
     <section class="entries card">
-      <RouterLink v-for="e in quickEntries" :key="e.key" :to="e.to" class="entry">
+      <RouterLink v-for="e in shownEntries" :key="e.key" :to="e.to" class="entry">
         <span class="entry-icon"><Icon :name="e.icon" :size="20" /></span>
         <span class="entry-label">{{ e.label }}</span>
         <em v-if="e.hint">{{ e.hint }}</em>
@@ -216,7 +216,7 @@ onMounted(() => {
       <header class="floor-head">
         <div>
           <h2>{{ floor.title }}</h2>
-          <p>{{ idx === 1 ? '测量结果写入体征记录，不用手抄' : '批次检验报告随单发出，拆封可退' }}</p>
+          <p>{{ idx === 1 ? '查看家用监测商品，读数需手工录入健康档案' : '商品信息与价格以服务端实时数据为准' }}</p>
         </div>
         <ul v-if="idx === 0" class="floor-keys">
           <li v-for="k in floorKeywords" :key="k">
@@ -235,20 +235,20 @@ onMounted(() => {
         <article v-if="idx === 0" class="promo">
           <img :src="promoTiles.tcm" alt="石板上的中药材与青瓷茶器" />
           <div class="promo-copy">
-            <h3>秋分后先养脾胃</h3>
-            <p>陈皮、黄芪、枸杞的常备组合，适合久坐与饭后易困。</p>
-            <RouterLink to="/shop/list?q=补气" class="btn sm ghost block">看组合</RouterLink>
+            <h3>节气食养，按需选择</h3>
+            <p>陈皮、黄芪、枸杞等常备食材，规格与价格以商品页为准。</p>
+            <RouterLink to="/shop/list?cat=2" class="btn sm ghost block">看药食同源</RouterLink>
           </div>
         </article>
 
         <article v-else class="connect">
-          <h3>连上就能用</h3>
+          <h3>手工记录，查看趋势</h3>
           <ol>
-            <li><span class="step">1</span>设备蓝牙配对</li>
-            <li><span class="step">2</span>读数入体征记录</li>
-            <li><span class="step">3</span>超阈值短信提醒</li>
+            <li><span class="step">1</span>使用设备完成测量</li>
+            <li><span class="step">2</span>手工录入体征记录</li>
+            <li><span class="step">3</span>在档案中查看历史趋势</li>
           </ol>
-          <p class="connect-note">已适配 27 个型号，详见设备详情页。</p>
+          <p class="connect-note">设备直连、自动同步与短信预警尚未开放。</p>
         </article>
 
         <ProductCard v-for="p in floorProducts[idx] ?? []" :key="p.id" :product="p" />
@@ -263,38 +263,20 @@ onMounted(() => {
       <header class="sec-head">
         <div>
           <h2>按体质选品</h2>
-          <p>搭配由调理顾问复核，合计按当前售价计算</p>
+          <p>套组数据由后端下发；暂未配置时，可浏览在售单品或查看体质自评。</p>
         </div>
-        <span class="drag-hint">可左右拖动</span>
       </header>
-      <ul class="kit-track">
-        <li v-for="kit in constitutionKits" :key="kit.id" class="kit">
-          <span class="kit-icon"><Icon :name="kit.icon" :size="19" /></span>
-          <h3>{{ kit.name }}</h3>
-          <p class="kit-line">{{ kit.line }}</p>
-          <ul class="kit-items">
-            <li v-for="code in kit.products" :key="code">
-              <img :src="kitImage(code)" :alt="findCard(code)?.imageAlt ?? code" loading="lazy" />
-            </li>
-          </ul>
-          <div class="kit-foot">
-            <span class="kit-sum">
-              {{ kit.items }}，参考合计
-              <b class="price num">¥{{ yuan(kit.total) }}</b>
-            </span>
-            <button class="btn primary sm" type="button" @click="addKit(kit.products)">
-              一键加购
-            </button>
-          </div>
-        </li>
-      </ul>
+      <p v-if="kitLoading" role="status">正在加载套组…</p>
+      <p v-else-if="kitError" role="alert">{{ kitError }} <button class="btn ghost sm" @click="loadKits">重试</button></p>
+      <div v-else-if="kitProducts.length" class="feed-grid"><ProductCard v-for="p in kitProducts" :key="p.id" :product="p" /></div>
+      <p v-else class="floor-empty">体质套组暂未开放，不提供固定搭配或套组优惠。<RouterLink to="/shop/list">浏览在售单品</RouterLink></p>
     </section>
 
     <section v-if="shops.length" class="brands reveal">
       <header class="sec-head">
         <div>
           <h2>入驻店铺</h2>
-          <p>资质与检验报告已备案，可在店铺页查验</p>
+          <p>店铺信息与在售商品由服务端提供</p>
         </div>
         <RouterLink v-if="shops.length === 1" :to="`/shop/brand/${shops[0].id}`" class="floor-more">
           进入店铺 <Icon name="arrow-right" :size="14" />
@@ -318,10 +300,10 @@ onMounted(() => {
       <header class="sec-head">
         <div>
           <h2>猜你喜欢</h2>
-          <p>依据近期舌象与体征记录推荐</p>
+          <p>平台在售商品推荐；当前不根据个人健康数据自动选品</p>
         </div>
         <RouterLink to="/ai/tongue" class="floor-more">
-          重测体质 <Icon name="arrow-right" :size="14" />
+          体质自评 <Icon name="arrow-right" :size="14" />
         </RouterLink>
       </header>
 
@@ -340,9 +322,10 @@ onMounted(() => {
         <ProductCard v-for="p in feed" :key="p.id" :product="p" />
       </div>
 
+      <p v-else-if="feedError" class="feed-empty" role="alert">{{ feedError }} <button class="btn ghost sm" @click="loadFeed">重试</button></p>
       <p v-else class="feed-empty">暂无推荐商品。</p>
 
-      <p class="feed-foot">
+      <p v-if="feed.length" class="feed-foot">
         <button v-if="!feedEnd" class="btn ghost" type="button" :disabled="feedMore" @click="loadMore">
           {{ feedMore ? '加载中…' : '加载更多' }}
         </button>

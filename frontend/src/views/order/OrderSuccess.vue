@@ -140,14 +140,14 @@ watch(order, () => {
 
 const nextRows = [
   {
-    label: '随访提醒',
-    line: '按调理节奏提醒记录，可在健康档案查看趋势',
+    label: '健康档案',
+    line: '下单后仍可继续记录体征，前往档案查看趋势',
     icon: 'heartbeat',
     to: '/health',
   },
   {
-    label: '舌象复测',
-    line: '两周后复拍一张，对比体质倾向变化',
+    label: '体质自评',
+    line: '按问卷结果查看调理建议，供日常参考',
     icon: 'scan',
     to: '/ai/tongue',
   },
@@ -263,7 +263,7 @@ const nextRows = [
           </div>
           <div>
             <dt>发票</dt>
-            <dd>{{ invoiceText }}</dd>
+            <dd>{{ invoiceText }}（仅登记抬头，开票流程未开放）</dd>
           </div>
           <div>
             <dt>备注</dt>

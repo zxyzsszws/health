@@ -4,24 +4,27 @@
  *
  * `:id` 现在是**数字主键字符串**（`ShopVO.id`），不再是 mock 的 `sh-haiwu` 语义 id。
  * 数据来源：`GET /shop/shop/{id}` + `GET /shop/shop/{id}/products` + `GET /shop/shop`（同类店铺）。
- * 「关注」在 v1.5 无能力（§7，`8202`），按钮只做提示，不再维护本地 `follow` 状态。
+ * 「关注」在 v1.5 无能力（§7，`8202`）；「收藏店铺」走 community 的 shop 类型，两者文案分开。
  */
 import { computed, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import ProductCard from '@/components/ProductCard.vue';
 import { listShops, shopDetail, shopProducts } from '@/api/shop-api';
 import { sceneFor } from '@/api/shop-assets';
 import { errorMessage } from '@/api/http';
 import { useReveal } from '@/composables/useReveal';
+import { useFavorite } from '@/composables/useFavorite';
+import { useUserStore } from '@/stores/user';
 import { useCartStore } from '@/stores/cart';
 import { useConfigStore } from '@/stores/config';
-import { compactCount } from '@/utils/format';
 import type { ProductCardVO, ShopVO } from '@/types/shop-api';
 
 const route = useRoute();
+const router = useRouter();
 const cart = useCartStore();
 const config = useConfigStore();
+const user = useUserStore();
 useReveal();
 
 /** 包邮门槛来自 SYS_CONFIG（§8.2），模板里不写死 199。 */
@@ -67,20 +70,32 @@ async function loadOthers() {
   }
 }
 
+/** 店铺主图同样是 R12「后端不下发图片」，按场景图轮转。 */
+const heroImage = computed(() => sceneFor(0));
+
+/** 关注（8202）无表；收藏（community 的 shop 类型）可用，两者不要混用文案。 */
+const favorite = useFavorite('shop', () => id.value);
+
 watch(
   id,
   () => {
     void load();
     void loadOthers();
+    void favorite.refresh();
   },
   { immediate: true }
 );
 
-/** 店铺主图同样是 R12「后端不下发图片」，按场景图轮转。 */
-const heroImage = computed(() => sceneFor(0));
-
-function follow() {
-  cart.notify('关注店铺功能暂未开通（8202）');
+async function collect() {
+  if (!user.loggedIn) {
+    await router.push({ path: '/login', query: { redirect: route.fullPath } });
+    return;
+  }
+  if (await favorite.toggle()) {
+    cart.notify(favorite.active.value ? '已收藏店铺' : '已取消收藏');
+  } else if (favorite.error.value) {
+    cart.notify(favorite.error.value);
+  }
 }
 </script>
 
@@ -105,7 +120,7 @@ function follow() {
     <div v-else-if="!shop" class="empty shop-empty">
       <Icon name="storefront" :size="32" />
       <strong>店铺不存在或已退出入驻</strong>
-      <span>v1.5 只保留 `status=open` 的自营店。</span>
+      <span>仅展示当前在营的自营店铺。</span>
       <div class="se-acts">
         <RouterLink to="/shop" class="btn primary sm">回商城首页</RouterLink>
         <RouterLink to="/shop/list" class="btn ghost sm">全部商品</RouterLink>
@@ -118,9 +133,9 @@ function follow() {
         <div class="hero-media">
           <img :src="heroImage" :alt="`${shop.displayName} 场景图`" />
           <span class="hero-tag">{{ shop.shopType === 'self' ? '自营' : '入驻' }}</span>
-          <button class="hero-follow" type="button" @click="follow">
-            <Icon name="plus" :size="14" />
-            <span>关注</span>
+          <button class="hero-follow" type="button" :aria-pressed="favorite.active.value" :disabled="favorite.busy.value" @click="collect">
+            <Icon :name="favorite.active.value ? 'star' : 'plus'" :size="14" :weight="favorite.active.value ? 'fill' : 'regular'" />
+            <span>{{ favorite.active.value ? '已收藏' : '收藏店铺' }}</span>
           </button>
           <div class="hero-copy">
             <h1>{{ shop.displayName }}</h1>
@@ -140,10 +155,6 @@ function follow() {
 
         <ul class="stats">
           <li>
-            <b class="num st-fans">{{ compactCount(shop.followerCount) }}</b>
-            <span>粉丝</span>
-          </li>
-          <li>
             <b class="num">{{ shop.positiveRate }}%</b>
             <span>好评率</span>
           </li>
@@ -153,7 +164,7 @@ function follow() {
           </li>
           <li>
             <b class="num">{{ total }}</b>
-            <span>在售 SKU</span>
+            <span>在售商品</span>
           </li>
         </ul>
       </section>
@@ -174,7 +185,7 @@ function follow() {
               </li>
             </ul>
             <p v-if="!shop.qualifications.length" class="sc-note">该店未上传资质信息。</p>
-            <p v-else class="sc-note">资质由平台核验，演示数据不提供真实证照查询。</p>
+            <p v-else class="sc-note">资质信息由店铺填报，当前版本不提供证照原件核验。</p>
           </section>
 
           <section class="side-card card">
@@ -190,7 +201,7 @@ function follow() {
             </ul>
             <RouterLink to="/ai/tongue" class="sc-cta">
               <Icon name="scan" :size="14" />
-              <span>拍舌象，看这家店哪些适合你</span>
+              <span>完成体质自评，查看体质化选品</span>
             </RouterLink>
           </section>
 
@@ -202,8 +213,8 @@ function follow() {
             <ul class="svc-list">
               <li><span>发货</span><b>{{ shop.shipHours }} 小时内出库</b></li>
               <li><span>包邮</span><b>{{ freeShippingText }}</b></li>
-              <li><span>退换</span><b>7 天无理由</b></li>
-              <li><span>客服</span><b>9:00 至 21:00</b></li>
+              <li><span>退换</span><b>售后未开通</b></li>
+              <li><span>客服</span><b>在线客服未开通</b></li>
             </ul>
           </section>
         </aside>
@@ -227,7 +238,7 @@ function follow() {
           <div v-else class="empty shop-empty">
             <Icon name="package" :size="28" />
             <strong>这家店暂时没有在售商品</strong>
-            <span>只展示 `status=on_sale` 且未软删的商品。</span>
+            <span>可稍后再来，或先浏览全部商品。</span>
             <RouterLink to="/shop/list" class="btn primary sm">去全部商品</RouterLink>
           </div>
         </section>
@@ -449,10 +460,6 @@ function follow() {
   span {
     color: var(--ink-3);
     font-size: 11.5px;
-  }
-
-  .st-fans {
-    color: var(--brand);
   }
 }
 

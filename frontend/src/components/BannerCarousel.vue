@@ -76,7 +76,7 @@ onBeforeUnmount(stop);
         :class="{ on: current === i }"
         @click="show(i)"
       >
-        <span class="dot-label">{{ ['严选', '监测', '舌诊'][i] }}</span>
+        <span class="dot-label">{{ ['选品', '监测', '自评'][i] }}</span>
       </button>
     </div>
   </section>
