@@ -23,6 +23,7 @@ import {
 import { imageFor } from '@/api/shop-assets';
 import { errorMessage } from '@/api/http';
 import { useCartStore } from '@/stores/cart';
+import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
 import { num, yuan } from '@/utils/format';
 import type { OrderDetailVO, OrderStatus, TimelineNodeVO } from '@/types/shop-api';
@@ -32,6 +33,7 @@ useReveal();
 const route = useRoute();
 const router = useRouter();
 const cart = useCartStore();
+const user = useUserStore();
 
 const id = computed(() => String(route.params.id ?? ''));
 
@@ -170,10 +172,27 @@ async function run(task: () => Promise<void>, done: string) {
     await task();
     cart.notify(done);
     await load();
+    // 确认收货的积分是经 RabbitMQ 异步发放的（P5），接口返回时还没到账。
+    // 这里不阻塞 UI，后台等一拍再拉身份概要，让右上角的积分自己更新。
+    void refreshPointsLater();
   } catch (e) {
     cart.notify(errorMessage(e));
   } finally {
     busy.value = '';
+  }
+}
+
+/**
+ * 异步积分到账后的刷新：3s 后拉一次，未变再等 3s 补一次。
+ *
+ * <p>为什么是两次而不是轮询：消费链路是 shop 发消息 → broker → user 消费 → 写积分，
+ * 本地空载通常 1s 内完成，首次 3s 已覆盖绝大多数情况；补一次是为了容忍 broker 慢启动。
+ * 再往后没到账说明进了补偿扫描，那时刷新意义不大（页面重进会重新拉）。
+ */
+async function refreshPointsLater() {
+  for (const delay of [3000, 3000]) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    await user.refreshProfile();
   }
 }
 
@@ -205,7 +224,7 @@ function remind() {
 function confirmRecv() {
   const o = order.value;
   if (!o) return;
-  void run(() => orderConfirmReceipt(o.id), '已确认收货');
+  void run(() => orderConfirmReceipt(o.id), '已确认收货，积分稍后到账');
 }
 
 /** 再次购买：按 `skuId` + 数量原样加购（§4.2.5 入参是 skuId）。 */

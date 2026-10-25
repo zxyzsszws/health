@@ -102,6 +102,26 @@ export const useUserStore = defineStore('user', () => {
     if (!hydrated.value) await hydrate();
   }
 
+  /**
+   * 强制重拉一次身份概要（积分/成长值/等级）。
+   *
+   * <p>为什么需要它：P5 起「确认收货发积分」改走 RabbitMQ 异步，接口返回成功时积分**还没到账**，
+   * 此刻 `profile.points` 一定是旧值。等消费完成后再调本方法，页面上的积分数才是真的。
+   * 与 `hydrate()` 的区别是不看 `hydrated` 标志——那个标志只用于「首次进站等一次」，
+   * 拿它做刷新门槛会导致第二次调用直接返回。
+   *
+   * <p>失败静默：积分只是展示字段，刷不到就保持旧值，不该因为一次刷新把用户踢下线
+   * （真正的登录态失效由拦截器的 401 分支处理）。
+   */
+  async function refreshProfile(): Promise<void> {
+    if (!getAccessToken() && !getRefreshToken()) return;
+    try {
+      applyProfile(await authApi.me());
+    } catch {
+      // ignore：保持旧值
+    }
+  }
+
   async function login(phone: string, code: string): Promise<LoginResult> {
     const session = await authApi.login(phone, code, authApi.deviceInfo());
     apply(session);
@@ -154,6 +174,7 @@ export const useUserStore = defineStore('user', () => {
     toggleTheme,
     hydrate,
     ensureHydrated,
+    refreshProfile,
     login,
     logout,
     applyProfile,

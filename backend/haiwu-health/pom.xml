@@ -87,6 +87,13 @@
             <artifactId>lombok</artifactId>
             <scope>provided</scope>
         </dependency>
+        <dependency>
+            <!-- P5：Seata AT 分支参与方。ai 是 TM，health 是体质回写/方案生成两条分支的 RM，
+                 被调方必须引 starter 才会注册入站 XID 拦截器（SeataHandlerInterceptor）
+                 并自动代理数据源，否则分支不进全局事务、回滚只覆盖 ai 一侧。 -->
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-seata</artifactId>
+        </dependency>
     </dependencies>
     <build>
         <plugins>

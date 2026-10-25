@@ -56,6 +56,42 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
         <dependency>
+            <!-- P5：网关流控（路线 §P5「Sentinel 1.8.6：网关流控」）。SCA 的 sentinel-gateway
+                 模块自带 SCG 适配器的自动装配与 sentinel-transport（连 dashboard），
+                 且**不能**与 spring-cloud-starter-alibaba-sentinel 同时引入（后者的
+                 servlet/webflux 自动装配会在纯 WebFlux 网关上冲突）。规则用代码装载，
+                 dashboard 只做观测（bladex 镜像非官方，规则不落盘、重启即丢）。 -->
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-alibaba-sentinel-gateway</artifactId>
+        </dependency>
+        <dependency>
+            <!-- spring-cloud-alibaba-sentinel-datasource 把 sentinel-datasource-extension
+                 标成了 optional，不显式引入会在自动装配条件评估时抛
+                 NoClassDefFoundError: com.alibaba.csp.sentinel.datasource.Converter
+                 （实测 haiwu-gateway 启动失败原因）。版本由 SCA BOM 管。 -->
+            <groupId>com.alibaba.csp</groupId>
+            <artifactId>sentinel-datasource-extension</artifactId>
+        </dependency>
+        <dependency>
+            <!-- 同理：transport 也是 optional，缺了它 dashboard 连不上（8858 无心跳）。 -->
+            <groupId>com.alibaba.csp</groupId>
+            <artifactId>sentinel-transport-simple-http</artifactId>
+        </dependency>
+        <dependency>
+            <!-- P5：traceId 用真实链路 id（R2），网关是链路起点。 -->
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-brave</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.zipkin.reporter2</groupId>
+            <artifactId>zipkin-reporter-brave</artifactId>
+        </dependency>
+        <dependency>
+            <!-- P6：QPS/RT/错误率的指标出口。 -->
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <scope>provided</scope>

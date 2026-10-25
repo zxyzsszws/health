@@ -1,9 +1,11 @@
 package com.asher.haiwu.shop.controller;
 
+import com.alibaba.csp.sentinel.annotation.SentinelResource;
 import com.asher.haiwu.common.api.ApiResponse;
 import com.asher.haiwu.common.api.PageQuery;
 import com.asher.haiwu.common.api.PageResult;
 import com.asher.haiwu.shop.appservice.ProductAppService;
+import com.asher.haiwu.shop.config.ProductFlowControlConfig;
 import com.asher.haiwu.shop.vo.HomeConfigVO;
 import com.asher.haiwu.shop.vo.ProductCardVO;
 import com.asher.haiwu.shop.vo.ProductDetailVO;
@@ -57,7 +59,19 @@ public class ProductController {
         return ApiResponse.ok(productAppService.constitutionKit(constitution));
     }
 
+    /**
+     * 详情（§4.2.3）。P5 起挂**热点参数限流**：按第 0 个参数 {@code id}（productId）分桶限 QPS，
+     * 规则见 {@link ProductFlowControlConfig}。
+     *
+     * <p>刻意**不配** {@code blockHandler}：限流异常直接往外抛，由 {@code ShopFlowBlockAdvice}
+     * 收敛成「{@code code=429} + 真实 HTTP 429」。两条路的取舍是——
+     * {@code blockHandler} 的返回值是 Sentinel 反射调出来的，Spring MVC 的
+     * {@code @ResponseStatus} 只认被调用的 handler 方法（这里是 {@code detail}，它没有标 429），
+     * 想拿到真实 429 就得在 blockHandler 里再抛异常，而抛异常的语义由谁处理就不可控了。
+     * 让它自然抛，交给 {@code @ExceptionHandler}，HTTP 状态与响应包都由同一处定义。
+     */
     @GetMapping("/{id}")
+    @SentinelResource(ProductFlowControlConfig.PRODUCT_DETAIL_RESOURCE)
     public ApiResponse<ProductDetailVO> detail(@PathVariable Long id) {
         return ApiResponse.ok(productAppService.detail(id));
     }

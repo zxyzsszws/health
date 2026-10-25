@@ -9,6 +9,11 @@ spring:
       discovery:
         server-addr: ${NACOS_ADDR:127.0.0.1:8848}
       config:
+        # 必须显式给 server-addr：Spring Cloud Alibaba 的 config 端**不会**复用
+        # discovery 的 server-addr，缺省回落到 127.0.0.1:8848。宿主机直跑时 Nacos
+        # 恰好在本机，这个问题看不出来；一进容器就变成「自己连自己」，启动期
+        # 81 次重试全部 Connection refused，最终 unhealthy。
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
         import-check:
           enabled: false
   datasource:
@@ -20,6 +25,25 @@ spring:
       initial-size: 2
       min-idle: 2
       max-active: 20
+      # P6 · 慢 SQL 采集。druid-spring-boot-3-starter 的过滤器键是
+      # spring.datasource.druid.filter.stat.*（不是 druid.stat.*），
+      # filters 只是启用名单，具体阈值在 filter 下配。
+      filters: stat,slf4j
+      filter:
+        stat:
+          enabled: true
+          # 本地单表查询正常在 10ms 级，上到 1s 必然是缺索引或笛卡尔积
+          slow-sql-millis: 1000
+          log-slow-sql: true
+          slow-sql-log-level: WARN
+          # merge-sql 会把同模板 SQL 合并，代价是看不出具体参数值；本地排查要的就是那一条
+          merge-sql: false
+        slf4j:
+          enabled: true
+          # 只放行慢 SQL（由 stat 打印）；连接/语句/结果集全关，否则每请求刷屏
+          connection-log-enabled: false
+          statement-log-enabled: false
+          result-set-log-enabled: false
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
@@ -32,6 +56,25 @@ spring:
     multipart:
       max-file-size: 5MB
       max-request-size: 6MB
+  rabbitmq:
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_DEFAULT_USER:haiwu}
+    password: ${RABBITMQ_DEFAULT_PASS:}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    connection-timeout: 5s
+    listener:
+      simple:
+        # §P5：手动 ack + 业务唯一键幂等（PointsChangeConsumer）。
+        # 消费端不发布消息，所以不需要 publisher-confirm。
+        acknowledge-mode: manual
+        # 单队列 1–4 个消费者。积分变动是纯串行写同一行的场景，prefetch 1 比并发堆更高
+        # 更稳：并发高了只是把行锁等待从 MQ 搬进 MySQL。
+        concurrency: 1
+        max-concurrency: 4
+        prefetch: 1
+        retry:
+          enabled: false
 
 mybatis-plus:
   configuration:
@@ -66,9 +109,68 @@ haiwu:
     target-day-limit: 10
   internal:
     token: ${HAIWU_INTERNAL_TOKEN:haiwu-dev-internal-token}
+  mq:
+    # P5 总开关，与 haiwu-shop 同名同义。false 时 RabbitConsumerConfig / PointsChangeConsumer
+    # 不装配，积分发放只走同步 Feign 的老路径，服务照常起。
+    enabled: ${HAIWU_MQ_ENABLED:true}
+
+# P5 · Seata AT 分支参与方。user 不是全局事务发起者（TM 在 shop），但扣分/发成长值的写
+# 必须进 undo_log 才能被反向补偿，所以数据源一样要代理，registry/config 一样是 file 模式。
+# tx-service-group 用**自己的**组名：TC 侧按 vgroup → cluster 解析，两个服务指向同一个
+# grouplist default 就落在同一个 TC 上（路线 §6 风险 1）。
+seata:
+  enabled: ${HAIWU_SEATA_ENABLED:true}
+  application-id: ${spring.application.name}
+  tx-service-group: haiwu_user_group
+  enable-auto-data-source-proxy: true
+  data-source-proxy-mode: AT
+  use-jdk-proxy: false
+  registry:
+    type: file
+  config:
+    type: file
+  transport:
+    server-type: NETTY
+    heartbeat: true
+    serialization: seata
+    compression: none
+  service:
+    vgroup-mapping:
+      haiwu_user_group: default
+    grouplist:
+      default: ${SEATA_TC_SERVER:127.0.0.1:8091}
+  client:
+    # undo 表名的键是 seata.client.undo.log-table（字段 UndoProperties.logTable）；挂在 rm 下是
+    # 不存在的键，Spring 静默忽略、回滚时报找不到 undo 表。
+    # 取值与 mysql/migrations/20261025_p5_undo_log.sql 一致，改一处必须同步另一处。
+    undo:
+      log-table: undo_log
+      log-compression: none
+    rm:
+      lock:
+        # 全局锁重试：100ms × 30 = 3s，「等得到但不至于把线程池耗光」的区间。
+        retry-interval: 100
+        retry-times: 30
+    tm:
+      # 字段 commitRetryCount / rollbackRetryCount → 键名 -count（不是 1.x 的 -times）
+      commit-retry-count: 5
+      rollback-retry-count: 5
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus,metrics
+  tracing:
+    sampling:
+      probability: ${HAIWU_TRACING_SAMPLING:1.0}
+    propagation:
+      type: ${HAIWU_TRACING_PROPAGATION:w3c}
+  zipkin:
+    tracing:
+      endpoint: ${ZIPKIN_ENDPOINT:http://127.0.0.1:9411/api/v2/spans}
+
+logging:
+  level:
+    io.seata: ${HAIWU_SEATA_LOG:warn}
+    com.asher.haiwu: ${HAIWU_LOG_LEVEL:info}

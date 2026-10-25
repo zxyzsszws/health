@@ -45,5 +45,20 @@
             <artifactId>lombok</artifactId>
             <scope>provided</scope>
         </dependency>
+        <dependency>
+            <!-- P5：Micrometer Tracing（brave 桥）+ Zipkin exporter。五个业务服务全部经
+                 haiwu-common-web 继承这一份，配置在每个服务自己的 application.yml 里。 -->
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-brave</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.zipkin.reporter2</groupId>
+            <artifactId>zipkin-reporter-brave</artifactId>
+        </dependency>
+        <dependency>
+            <!-- P6：Prometheus 指标出口（/actuator/prometheus），Grafana 面板的唯一数据源。 -->
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
     </dependencies>
 </project>

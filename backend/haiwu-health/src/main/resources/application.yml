@@ -9,6 +9,11 @@ spring:
       discovery:
         server-addr: ${NACOS_ADDR:127.0.0.1:8848}
       config:
+        # 必须显式给 server-addr：Spring Cloud Alibaba 的 config 端**不会**复用
+        # discovery 的 server-addr，缺省回落到 127.0.0.1:8848。宿主机直跑时 Nacos
+        # 恰好在本机，这个问题看不出来；一进容器就变成「自己连自己」，启动期
+        # 81 次重试全部 Connection refused，最终 unhealthy。
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
         import-check:
           enabled: false
     openfeign:
@@ -27,6 +32,25 @@ spring:
       initial-size: 2
       min-idle: 2
       max-active: 20
+      # P6 · 慢 SQL 采集。druid-spring-boot-3-starter 的过滤器键是
+      # spring.datasource.druid.filter.stat.*（不是 druid.stat.*），
+      # filters 只是启用名单，具体阈值在 filter 下配。
+      filters: stat,slf4j
+      filter:
+        stat:
+          enabled: true
+          # 本地单表查询正常在 10ms 级，上到 1s 必然是缺索引或笛卡尔积
+          slow-sql-millis: 1000
+          log-slow-sql: true
+          slow-sql-log-level: WARN
+          # merge-sql 会把同模板 SQL 合并，代价是看不出具体参数值；本地排查要的就是那一条
+          merge-sql: false
+        slf4j:
+          enabled: true
+          # 只放行慢 SQL（由 stat 打印）；连接/语句/结果集全关，否则每请求刷屏
+          connection-log-enabled: false
+          statement-log-enabled: false
+          result-set-log-enabled: false
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
@@ -54,8 +78,63 @@ haiwu:
   internal:
     token: ${HAIWU_INTERNAL_TOKEN:haiwu-dev-internal-token}
 
+# P5 · Seata AT 分支参与方。TM 在 haiwu-ai（体质回写 / 方案生成），health 是被调方：
+# 两条分支都写 haiwu_health 库，必须进 undo_log 才能被反向补偿。
+# 键名口径与 haiwu-shop 完全一致（file 注册 + vgroup-mapping + grouplist 两跳），
+# 只有 tx-service-group 换成本服务自己的组名。
+seata:
+  enabled: ${HAIWU_SEATA_ENABLED:true}
+  application-id: ${spring.application.name}
+  tx-service-group: haiwu_health_group
+  enable-auto-data-source-proxy: true
+  data-source-proxy-mode: AT
+  use-jdk-proxy: false
+  registry:
+    type: file
+  config:
+    type: file
+  transport:
+    server-type: NETTY
+    heartbeat: true
+    serialization: seata
+    compression: none
+  service:
+    vgroup-mapping:
+      haiwu_health_group: default
+    grouplist:
+      default: ${SEATA_TC_SERVER:127.0.0.1:8091}
+  client:
+    # undo 表名的键是 seata.client.undo.log-table（字段 UndoProperties.logTable）；挂在 rm 下是
+    # 不存在的键，Spring 静默忽略、回滚时报找不到 undo 表。
+    # 取值与 mysql/migrations/20261025_p5_undo_log.sql 一致，改一处必须同步另一处。
+    undo:
+      log-table: undo_log
+      log-compression: none
+    rm:
+      lock:
+        # 全局锁重试：100ms × 30 = 3s，「等得到但不至于把线程池耗光」的区间。
+        retry-interval: 100
+        retry-times: 30
+    tm:
+      # 字段 commitRetryCount / rollbackRetryCount → 键名 -count（不是 1.x 的 -times）
+      commit-retry-count: 5
+      rollback-retry-count: 5
+
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus,metrics
+  tracing:
+    sampling:
+      probability: ${HAIWU_TRACING_SAMPLING:1.0}
+    propagation:
+      type: ${HAIWU_TRACING_PROPAGATION:w3c}
+  zipkin:
+    tracing:
+      endpoint: ${ZIPKIN_ENDPOINT:http://127.0.0.1:9411/api/v2/spans}
+
+logging:
+  level:
+    io.seata: ${HAIWU_SEATA_LOG:warn}
+    com.asher.haiwu: ${HAIWU_LOG_LEVEL:info}

@@ -9,8 +9,19 @@ spring:
       discovery:
         server-addr: ${NACOS_ADDR:127.0.0.1:8848}
       config:
+        # 必须显式给 server-addr：Spring Cloud Alibaba 的 config 端**不会**复用
+        # discovery 的 server-addr，缺省回落到 127.0.0.1:8848。宿主机直跑时 Nacos
+        # 恰好在本机，这个问题看不出来；一进容器就变成「自己连自己」，启动期
+        # 81 次重试全部 Connection refused，最终 unhealthy。
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
         import-check:
           enabled: false
+    sentinel:
+      # 控制台只做观测：规则由 GatewayFlowControlConfig 代码装载（ bladex 镜像非官方，
+      # 规则在它那里只进内存、重启即丢，不能当配置源）。transport 只在配了 dashboard 地址时才建连，
+      # 所以 Sentinel 容器没起也不影响网关启动。
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:127.0.0.1:8858}
     gateway:
       routes:
             - id: haiwu-user
@@ -50,9 +61,27 @@ haiwu:
   auth:
     jwt-secret: ${HAIWU_JWT_SECRET:haiwu-dev-only-jwt-secret-change-me-in-nacos-0123456789}
     user-status-cache-ttl: 60s
+  gateway:
+    flow:
+      # P5：网关流控阈值。enabled=false 只用于本地压测时排除网关这一层干扰。
+      enabled: ${HAIWU_GATEWAY_FLOW_ENABLED:true}
+      default-qps: ${HAIWU_GATEWAY_FLOW_DEFAULT_QPS:100}
+      shop-qps: ${HAIWU_GATEWAY_FLOW_SHOP_QPS:50}
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # prometheus 是 P6 Grafana 看 QPS/RT/错误率的唯一出口
+        include: health,info,prometheus,metrics
+  tracing:
+    sampling:
+      # 全采。§P5 退出标准要求「压测下每条链路都能在 Zipkin 查到」，本地量小，采样率留 1；
+      # 上线调低只是配置项，不改代码。
+      probability: ${HAIWU_TRACING_SAMPLING:1.0}
+    propagation:
+      type: ${HAIWU_TRACING_PROPAGATION:w3c}
+  zipkin:
+    tracing:
+      # Zipkin 不可达时 brave 的 UrlReporter 只异步打警告，不会让请求失败
+      endpoint: ${ZIPKIN_ENDPOINT:http://127.0.0.1:9411/api/v2/spans}

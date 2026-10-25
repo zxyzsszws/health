@@ -12,6 +12,17 @@ import org.springframework.stereotype.Component;
 /**
  * 超时关单（API接口文档.md §5.6：每分钟一次）。
  *
+ * <p><b>P5 之后的定位：补偿兜底，不是主路径。</b>路线 §P5 把主路径改成 TTL + 死信交换机
+ * （{@code OrderDelaySupport} 投递 → {@code OrderCloseConsumer} 执行），本任务负责扫
+ * {@code pending_pay} 且 {@code pay_deadline_at} 已过期的记录。为什么不删掉它：MQ 没有事务消息，
+ * 「建单提交」与「消息进 broker」之间有漏发窗口，broker 不可用、消息落进 DLQ 等情况下，
+ * 只有这条扫描能保证一张过期单不会永远开着占库存。
+ *
+ * <p>兜底直接关单而不再「重投一条延迟消息」：延迟队列的 TTL 是**队列级固定**的 31 分钟
+ * （官方镜像不带 delayed_message_exchange 插件，同一队列只能同一个 TTL），重投等于把关单再推后
+ * 31 分钟，一个本该分钟级收敛的兜底会变成小时级，失去兜底的意义。两条路径最终都落到
+ * {@code closeByTimeout} 的同一把 CAS，重复执行只是影响 0 行。
+ *
  * <p>扫描与关闭是两件事：{@link OrderMainMapper#findTimeoutIds} 只取 id（走
  * {@code idx_status_deadline}），关闭逐单走 {@link OrderAppService#closeByTimeout} 的 CAS +
  * 库存回补 + 积分回补。**不能用一条批量 UPDATE 关单**——那样库存回补只能靠再查一遍，

@@ -71,6 +71,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import com.asher.haiwu.shop.config.HaiwuShopProperties;
+import com.asher.haiwu.shop.support.OrderDelaySupport;
+import com.asher.haiwu.shop.support.PointsMessagePublisher;
+import io.seata.spring.annotation.GlobalTransactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -90,10 +94,16 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       回补走 {@code restoreStock}，判定依据是 SQL 影响行数，不做先读后写。</li>
  * </ul>
  *
- * <p><b>事务边界只在本层</b>（后端完整路线 §1）。本类用 {@link TransactionTemplate} 而不是
- * {@code @Transactional}：下单要把「扣积分」这个远程调用放在本地事务**之外**（§5.5 规则 #2
- * 「扣积分先于建单」），方法级注解会把 Feign 调用一起圈进事务，长事务持有 DB 连接还挡不住
- * 远程副作用；显式模板能精确控制事务只包住本地写库的那几行。
+ * <p><b>事务边界（P5 换轨，路线 §P5「替换 P1 的本地事务实现」）</b>：
+ * {@link #create} 挂 {@code @GlobalTransactional}——「下单→扣库存→扣分→建单」跨 haiwu_shop 与
+ * haiwu_user 两库，由 Seata AT 按各库 {@code undo_log} 反向补偿，任一环节失败两边一起回到一致态。
+ * XID 经 Feign 头 {@code TX_XID} 自动传播（SCA 的 {@code SeataFeignClientAutoConfiguration}），
+ * 数据源由 {@code enable-auto-data-source-proxy} 自动代理，本类不写一行传播代码。
+ *
+ * <p>{@link TransactionTemplate} 保留：全局事务管的是「跨库一致性」，本地模板管的还是
+ * 「这几条本地写在一个 DB 事务里」，两者是嵌套关系而不是替代关系。区别在于 P1 时代模板之外要
+ * 手工 {@code compensatePoints} 兜住远程副作用，现在那部分交给 TC，所以那段补偿代码被删除——
+ * 留着会变成双重返还积分。
  */
 @Slf4j
 @Service
@@ -106,6 +116,15 @@ public class OrderAppService {
     private static final String STATUS_PENDING_RECV = "pending_recv";
     private static final String STATUS_COMPLETED = "completed";
     private static final String STATUS_CLOSED = "closed";
+
+    /**
+     * 全局事务超时（毫秒）。留 30s 而不是默认 60s：本事务里最长的是两次 user Feign（各 3s read
+     * 超时）加本地写库，30s 已经是「下游全挂也不会更早放手」的上界。TC 侧的
+     * {@code transport.serverShutdownWait} 与此无关，真正决定锁持有时间的是这个值——
+     * AT 全局锁按 xid+分支持有，超时越长，压测时同一 SKU 的写者排队越久（路线 §6 风险：
+     * 「高并发下 AT 全局锁可能成为瓶颈」）。
+     */
+    private static final int GLOBAL_TX_TIMEOUT_MILLS = 30_000;
 
     private static final String CANCEL_USER = "user";
     private static final String CANCEL_TIMEOUT = "timeout";
@@ -147,6 +166,15 @@ public class OrderAppService {
     private final RedisIdempotency idempotency;
     private final OrderNoGenerator orderNoGenerator;
     private final TransactionTemplate transactionTemplate;
+    /**
+     * P5：确认收货发放与取消/超时回补改走 MQ（路线 §P5「积分发放异步化」）。
+     * 下单扣分不走它——那是全局事务的分支，必须同步 Feign。
+     */
+    private final PointsMessagePublisher pointsMessagePublisher;
+    /** P5：下单成功后投延迟关单消息（TTL + DLX）。 */
+    private final OrderDelaySupport orderDelaySupport;
+    /** P5：故障注入开关（演示全局回滚用，默认关）。 */
+    private final HaiwuShopProperties properties;
 
     // ------------------------------------------------------------------
     // §4.2.6 预览
@@ -191,6 +219,8 @@ public class OrderAppService {
      * <p>{@code source=cart} 时清空已下单的勾选行，与前端 {@code cart.removeSelected()} 对齐：
      * 前端会自己再删一次，服务端不删则用户在别的设备上还能看到已下单的行。
      */
+    @GlobalTransactional(name = "haiwu-shop-order-create", rollbackFor = Exception.class,
+        timeoutMills = GLOBAL_TX_TIMEOUT_MILLS)
     public OrderCreateVO create(Long userId, OrderCreateRequest request) {
         String tokenKey = RedisIdempotency.ORDER_CLIENT_TOKEN_PREFIX + userId + ":"
             + request.getClientToken();
@@ -242,20 +272,21 @@ public class OrderAppService {
         if (usedPoints > 0) {
             changePoints(userId, -usedPoints, BIZ_DEDUCT, orderNo, "下单抵扣");
         }
+        injectPaymentFailureIfEnabled(orderNo);
 
-        OrderMain order;
-        try {
-            order = transactionTemplate.execute(status -> persist(userId, request, assessment,
-                snapshot, preview, orderNo, usedPoints, pointDeductAmount));
-        } catch (RuntimeException e) {
-            if (usedPoints > 0) {
-                compensatePoints(userId, usedPoints, orderNo);
-            }
-            throw e;
-        }
+        // P5：本地事务 + 手工回补换成 Seata AT 全局事务。persist 抛异常时 TC 会按 undo_log 反向
+        // 补偿 user 侧那条扣分分支，所以这里**不能再调 compensatePoints**——那是 P1 时代的
+        // 「已知全局事务不可用」的替代品，留着会变成双重返还（用户白拿回积分）。
+        OrderMain order = transactionTemplate.execute(status -> persist(userId, request, assessment,
+            snapshot, preview, orderNo, usedPoints, pointDeductAmount));
         if (order == null) {
             throw new BizException(ErrorCode.INTERNAL_ERROR, "订单创建失败");
         }
+        // P5：投一条延迟关单消息（30 分钟 hold + 60s 缓冲后经 DLX 到期，由 OrderCloseConsumer 执行）。
+        // 放在建单之后、返回之前：消息 TTL 远大于全局事务提交耗时，不存在「消息先到、单还没提交」的
+        // 竞态；即使后面 replace 幂等键失败或全局提交阶段出错，消费端 CAS 也是「关不掉就 ack」，
+        // 不会误关一张不存在的单。
+        orderDelaySupport.scheduleClose(order.getId());
         return toCreateVO(order);
     }
 
@@ -569,11 +600,19 @@ public class OrderAppService {
         int reward = AmountSupport.money(order.getPayAmount()).intValue()
             * ShopConfigSupport.POINTS_PER_YUAN;
         if (reward > 0) {
-            try {
-                changePoints(userId, reward, BIZ_REWARD, order.getOrderNo(), "确认收货积分");
-            } catch (RuntimeException e) {
-                log.error("确认收货积分发放失败，需人工对账 orderNo={} reward={} err={}",
-                    order.getOrderNo(), reward, e.toString());
+            // P5：确认收货的积分发放改异步（路线 §P5「积分发放异步化」）。
+            // 这里**不能**纳入全局事务：状态 CAS 已经提交，此时把发放失败抛出去会让用户
+            // 看到一个「失败」但状态已变的响应。异步 + 挂账标记 + 补偿扫描是这条链路的口径，
+            // 幂等由 user 侧 points:change:order_reward:{orderNo} 保证重复投递只加一次。
+            PointsChangeRequest grant = new PointsChangeRequest();
+            grant.setUserId(userId);
+            grant.setPoints(reward);
+            grant.setBizType(BIZ_REWARD);
+            grant.setBizId(order.getOrderNo());
+            grant.setRemark("确认收货积分");
+            if (!pointsMessagePublisher.publish(grant)) {
+                log.warn("确认收货积分消息未进入 broker，等待补偿重投 orderNo={} reward={}",
+                    order.getOrderNo(), reward);
             }
         }
         // R15（§4.2.13，产品已确认）：成长值按 1 元 = 1 成长值，与积分的 1 元 = 100 分**不同基数**。
@@ -666,17 +705,28 @@ public class OrderAppService {
         return STATUS_PENDING_SHIP.equals(order.getStatus()) && order.getShippedAt() == null;
     }
 
-    /** 回补抵扣积分；{@code usedPoints=0} 时不发远程调用（用户侧会拒绝 0 变动）。 */
+    /**
+     * 回补抵扣积分；{@code usedPoints=0} 时不发消息（用户侧会拒绝 0 变动）。
+     *
+     * <p>P5：取消与超时关单两条路都从这里走，都是「状态 CAS 已在本地事务里提交」之后的事，
+     * 所以改投 MQ 而不是同步 Feign（路线 §P5「积分发放异步化」）。回补丢了不影响订单一致性，
+     * 只影响积分到账时效，由 {@code PointsCompensationJob} 扫挂账标记重投；
+     * 重复投由 user 侧幂等键吃掉。
+     */
     public void refundPoints(OrderMain order) {
         int used = order.getUsedPoints() == null ? 0 : order.getUsedPoints();
         if (used <= 0) {
             return;
         }
-        try {
-            changePoints(order.getUserId(), used, BIZ_REFUND, order.getOrderNo(), "取消/超时回补抵扣积分");
-        } catch (RuntimeException e) {
-            log.error("回补积分失败，等待对账补偿 orderNo={} points={} err={}",
-                order.getOrderNo(), used, e.toString());
+        PointsChangeRequest refund = new PointsChangeRequest();
+        refund.setUserId(order.getUserId());
+        refund.setPoints(used);
+        refund.setBizType(BIZ_REFUND);
+        refund.setBizId(order.getOrderNo());
+        refund.setRemark("取消/超时回补抵扣积分");
+        if (!pointsMessagePublisher.publish(refund)) {
+            log.warn("回补积分消息未进入 broker，等待补偿重投 orderNo={} points={}",
+                order.getOrderNo(), used);
         }
     }
 
@@ -1125,6 +1175,14 @@ public class OrderAppService {
         return vo;
     }
 
+    /**
+     * 同步扣/发积分（§5.3 {@code changePoints}，Feign 调用）。
+     *
+     * <p>P5 之后只剩**一个**调用方：下单扣分。那条必须在 {@link GlobalTransactional} 里当分支
+     * 参与方——异步化会让「扣了积分但建单失败」退化成只能靠补偿扫描发现的最终一致，
+     * 而路线 §P5 明确要求下单链路全局回滚。发放/回补两类非核心链路已改走
+     * {@link PointsMessagePublisher}，不要再往这里加调用。
+     */
     private void changePoints(Long userId, int delta, String bizType, String bizId, String remark) {
         PointsChangeRequest request = new PointsChangeRequest();
         request.setUserId(userId);
@@ -1162,13 +1220,24 @@ public class OrderAppService {
         }
     }
 
-    private void compensatePoints(Long userId, int usedPoints, String orderNo) {
-        try {
-            changePoints(userId, usedPoints, BIZ_REFUND, orderNo, "下单失败回补抵扣积分");
-        } catch (RuntimeException e) {
-            log.error("下单失败回补积分失败，需人工对账 orderNo={} points={} err={}",
-                orderNo, usedPoints, e.toString());
+    /**
+     * P5 故障注入点（{@code haiwu.fault.payment-failure=true} 时生效，默认关闭）。
+     *
+     * <p>路线 §P5 退出标准要的是「注入支付失败后订单与库存被全局回滚到一致态（可演示用例）」。
+     * 位置刻意放在**扣分成功之后、本地建单之前**：此刻 user 库已经提交了「积分减少」的分支，
+     * shop 库还什么都没写。抛出去之后 TC 必须把 user 那条分支按 {@code undo_log} 反向补偿回去，
+     * 同时 shop 保持干净——两边都能核对才算通过。
+     *
+     * <p>用 {@link IllegalStateException} 而不是 {@code BizException}：业务异常会被
+     * {@code GlobalExceptionHandler} 转成 HTTP 200 的正常响应，看起来像「用户自己的问题」，
+     * 而这里要验的是全局回滚，抛出系统异常更符合真实支付网关故障的形状。
+     */
+    private void injectPaymentFailureIfEnabled(String orderNo) {
+        if (!properties.getFault().isPaymentFailure()) {
+            return;
         }
+        log.warn("故障注入已触发：模拟支付失败以演示全局回滚 orderNo={}", orderNo);
+        throw new IllegalStateException("故障注入：模拟支付失败（haiwu.fault.payment-failure=true）");
     }
 
     private static String cancelReason(OrderCancelRequest request) {

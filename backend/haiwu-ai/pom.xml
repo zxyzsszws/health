@@ -87,6 +87,12 @@
             <artifactId>lombok</artifactId>
             <scope>provided</scope>
         </dependency>
+        <dependency>
+            <!-- P5：Seata AT 的全局事务发起方（TM）。「体质回写」跨 haiwu_ai 与 haiwu_health
+                 两库，判定结果与档案体质必须一起成功或一起回滚（路线 §P5）。 -->
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-seata</artifactId>
+        </dependency>
     </dependencies>
     <build>
         <plugins>

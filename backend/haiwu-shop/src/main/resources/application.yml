@@ -9,16 +9,29 @@ spring:
       discovery:
         server-addr: ${NACOS_ADDR:127.0.0.1:8848}
       config:
+        # 必须显式给 server-addr：Spring Cloud Alibaba 的 config 端**不会**复用
+        # discovery 的 server-addr，缺省回落到 127.0.0.1:8848。宿主机直跑时 Nacos
+        # 恰好在本机，这个问题看不出来；一进容器就变成「自己连自己」，启动期
+        # 81 次重试全部 Connection refused，最终 unhealthy。
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
         import-check:
           enabled: false
     openfeign:
       client:
         config:
           default:
-            # §5.1 定稿超时：connect 2s / read 3s。重试不配，保持 Feign 默认 NEVER_RETRY——
+            # §5.1 定稿超时：connect 2s。重试不配，保持 Feign 默认 NEVER_RETRY——
             # 写接口（扣积分、发成长值）任何情况下不得重试，重试交给状态机与补偿任务。
             connect-timeout: 2000
-            read-timeout: 3000
+            # P5：下单把一次 user 写积分圈进全局事务，3s 读超时对「扣分 + 建单」这条串行路径
+            # 偏紧（user 侧还有自己的行锁等待）。抬到 5s，仍远小于全局事务 30s 上限。
+            read-timeout: 5000
+    sentinel:
+      # 与网关同一策略：dashboard 只做观测，规则在代码里（ProductFlowControlConfig）。
+      # eager=true 让 Sentinel 在启动时就初始化，不等第一个请求，否则压测前几秒没有指标。
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:127.0.0.1:8858}
+      eager: true
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/haiwu_shop?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
@@ -28,6 +41,25 @@ spring:
       initial-size: 2
       min-idle: 2
       max-active: 20
+      # P6 · 慢 SQL 采集。druid-spring-boot-3-starter 的过滤器键是
+      # spring.datasource.druid.filter.stat.*（不是 druid.stat.*），
+      # filters 只是启用名单，具体阈值在 filter 下配。
+      filters: stat,slf4j
+      filter:
+        stat:
+          enabled: true
+          # 本地单表查询正常在 10ms 级，上到 1s 必然是缺索引或笛卡尔积
+          slow-sql-millis: 1000
+          log-slow-sql: true
+          slow-sql-log-level: WARN
+          # merge-sql 会把同模板 SQL 合并，代价是看不出具体参数值；本地排查要的就是那一条
+          merge-sql: false
+        slf4j:
+          enabled: true
+          # 只放行慢 SQL（由 stat 打印）；连接/语句/结果集全关，否则每请求刷屏
+          connection-log-enabled: false
+          statement-log-enabled: false
+          result-set-log-enabled: false
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
@@ -36,6 +68,35 @@ spring:
   flyway:
     # 迁移脚本随 mysql/init 拆成 5 库后落到 classpath:db/migration，届时打开
     enabled: false
+  rabbitmq:
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_DEFAULT_USER:haiwu}
+    password: ${RABBITMQ_DEFAULT_PASS:}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    # broker 未起时不能拖住启动：连接失败交给 spring-rabbit 的后台恢复，
+    # 投递路径按 ObjectProvider 降级（见 PointsMessagePublisher / OrderDelaySupport）。
+    connection-timeout: 5s
+    template:
+      retry:
+        enabled: true
+        initial-interval: 1s
+        max-attempts: 3
+    # §P5：publisher confirm + mandatory。只保证「到 broker」，落库由消费端幂等 + 补偿扫描保证。
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        # §P5 硬口径：手动 ack。AUTO 是「方法返回后 ack」，我们要的是「落库成功才 ack」，
+        # 且业务失败进 DLQ、基础设施失败重投的分流必须由消费端自己决定。
+        acknowledge-mode: manual
+        concurrency: 1
+        max-concurrency: 4
+        prefetch: 1
+        # 关掉容器级重试：重试与手动 ack 同时开会吞掉 nack 语义（容器重试完才走
+        # rejectMessageWhenIdle 分支），重投判断归 OrderCloseConsumer / 补偿任务。
+        retry:
+          enabled: false
 
 mybatis-plus:
   configuration:
@@ -47,6 +108,52 @@ mybatis-plus:
       logic-delete-field: deletedAt
       logic-delete-value: NOW()
       logic-not-delete-value: "null"
+
+# P5 · Seata AT（路线 §P5：tx-service-group 与 vgroup 映射按 SCA 2023.0.1.0 的键名写）。
+#
+# 服务端跑 **file 注册/配置模式**（用容器自带 application.yml，不接 Nacos），所以客户端也必须
+# registry.type=file。TC 地址靠两跳查出来：tx-service-group → cluster 名 → grouplist，
+# 少配一跳会报 "can not get cluster name in registry config"。
+# 键名用 2.0.0 的 vgroup-mapping（1.x 时代是 vgroup_mapping），路线 §6 风险 1 点名的就是这个坑。
+seata:
+  enabled: ${HAIWU_SEATA_ENABLED:true}
+  application-id: ${spring.application.name}
+  tx-service-group: haiwu_shop_group
+  # 自动代理数据源：业务代码不写 DataSourceProxy，下单的本地写与 undo_log 由代理负责。
+  enable-auto-data-source-proxy: true
+  data-source-proxy-mode: AT
+  use-jdk-proxy: false
+  registry:
+    type: file
+  config:
+    type: file
+  transport:
+    server-type: NETTY
+    heartbeat: true
+    serialization: seata
+    compression: none
+  service:
+    vgroup-mapping:
+      haiwu_shop_group: default
+    grouplist:
+      default: ${SEATA_TC_SERVER:127.0.0.1:8091}
+  client:
+    # undo 表名的键是 seata.client.undo.log-table（字段 UndoProperties.logTable），
+    # 挂在 rm 下面是不存在的键，Spring 会静默忽略、回滚时找不到 undo 表。
+    # 取值与 mysql/migrations/20261025_p5_undo_log.sql 一致，改一处必须同步另一处。
+    undo:
+      log-table: undo_log
+      log-compression: none
+    rm:
+      lock:
+        # 全局锁重试：100ms × 30 次 = 3s，落在「等得到但不至于把线程池耗光」的区间。
+        # 压测出现 lock retry exceeded 时先加这里的次数，而不是先加全局事务超时。
+        retry-interval: 100
+        retry-times: 30
+    tm:
+      # 字段名 commitRetryCount / rollbackRetryCount → 键名 -count（不是 1.x 的 -times）
+      commit-retry-count: 5
+      rollback-retry-count: 5
 
 # §5.1：内部接口 X-Internal-Token 校验，缺失或不匹配 → HTTP 403 + code 403。
 # 取值必须与 haiwu-user 侧同一配置项一致（本地都取 HAIWU_INTERNAL_TOKEN），否则 shop → user 全部被拒。
@@ -63,9 +170,36 @@ haiwu:
     # §4.2.12：mock-notify 仅开发/联调可用。默认 true 方便本地实走支付链路，
     # 生产部署必须显式置 false，否则任何登录用户都能把自己的待支付订单「付」掉。
     enabled: ${HAIWU_MOCK_PAY_ENABLED:true}
+  fault:
+    # P5 退出标准的演示开关：打开后每次下单都在「扣分成功、建单之前」抛错，
+    # 用来核对 Seata 是否把 user 侧扣分分支与 shop 侧本地写一起回滚。
+    # 默认 false；上线必须由 Nacos 显式关掉（P6 的 full profile 不给它默认值）。
+    payment-failure: ${HAIWU_FAULT_PAYMENT_FAILURE:false}
+  mq:
+    # P5 总开关。false 时 RabbitConfig / 消费者 / 补偿任务整体不装配，
+    # 积分退回同步 Feign、超时关单退回定时任务，服务照常启动。
+    enabled: ${HAIWU_MQ_ENABLED:true}
+  flow:
+    # 商品详情热点参数限流（路线 §P5 第二部分）。资源名 productId。
+    product-detail-qps: ${HAIWU_FLOW_PRODUCT_DETAIL_QPS:100}
+    enabled: ${HAIWU_FLOW_ENABLED:true}
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # prometheus：P6 Grafana 看 QPS/RT/错误率的唯一出口
+        include: health,info,prometheus,metrics
+  tracing:
+    sampling:
+      probability: ${HAIWU_TRACING_SAMPLING:1.0}
+    propagation:
+      type: ${HAIWU_TRACING_PROPAGATION:w3c}
+  zipkin:
+    tracing:
+      endpoint: ${ZIPKIN_ENDPOINT:http://127.0.0.1:9411/api/v2/spans}
+
+logging:
+  level:
+    io.seata: ${HAIWU_SEATA_LOG:warn}
+    com.asher.haiwu: ${HAIWU_LOG_LEVEL:info}

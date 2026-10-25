@@ -46,6 +46,17 @@ export class ApiError extends Error {
       || this.code === 1104 || this.code === 1105;
   }
 
+  /**
+   * 限流（P5 起是真实 HTTP 429，body 里 code 也是 429）。
+   *
+   * <p>为什么单独一个判定而不是让视图比 `code === 429`：网关与 shop 的
+   * Sentinel 分支都可能返回它，视图侧只需要「这是限流、可重试」这一个语义。
+   * 不弹登录跳转、不当成业务失败，提示语里带上 traceId 便于对 Zipkin。
+   */
+  get rateLimited(): boolean {
+    return this.code === 429 || this.httpStatus === 429;
+  }
+
   /** 写操作要展示 traceId 才能排障（§1.2）。 */
   get detail(): string {
     return this.traceId ? `${this.message}（traceId ${this.traceId}）` : this.message;

@@ -58,15 +58,18 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
     private final JwtTokenVerifier verifier;
     private final UserStatusCache userStatusCache;
     private final ObjectMapper objectMapper;
+    private final TraceIdSupport traceIdSupport;
     private final List<WhitelistMatcher> whitelist;
 
     public AuthGlobalFilter(JwtTokenVerifier verifier,
                             UserStatusCache userStatusCache,
                             ObjectMapper objectMapper,
+                            TraceIdSupport traceIdSupport,
                             GatewayAuthProperties properties) {
         this.verifier = verifier;
         this.userStatusCache = userStatusCache;
         this.objectMapper = objectMapper;
+        this.traceIdSupport = traceIdSupport;
         this.whitelist = properties.getWhitelist().stream().map(WhitelistMatcher::compile).toList();
     }
 
@@ -159,9 +162,8 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
         ServerHttpResponse response = exchange.getResponse();
         response.setStatusCode(status);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        String traceId = exchange.getRequest().getHeaders().getFirst(HEADER_TRACE_ID);
         ApiResponse<Void> body = ApiResponse.fail(code, message);
-        body.setTraceId(traceId == null || traceId.isBlank() ? newTraceId() : traceId);
+        body.setTraceId(traceIdOf(exchange));
         byte[] bytes;
         try {
             bytes = objectMapper.writeValueAsBytes(body);
@@ -172,7 +174,14 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
         return response.writeWith(Mono.just(buffer));
     }
 
-    private static String newTraceId() {
-        return java.util.UUID.randomUUID().toString().replace("-", "");
+    /**
+     * traceId 一律走 {@link TraceIdSupport} 的统一口径。
+     *
+     * <p>R2 要求**所有**响应都带非空 traceId，401/403 恰恰是最需要它的一类。这里不自己
+     * 造也不只读请求头：取值顺序（当前 span → attribute → 透传头 → 自造）集中在
+     * TraceIdSupport，三处出口共用同一套，才不会出现「有的响应能和 Zipkin 对上、有的对不上」。
+     */
+    private String traceIdOf(ServerWebExchange exchange) {
+        return traceIdSupport.resolve(exchange);
     }
 }

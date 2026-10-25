@@ -12,9 +12,6 @@ import com.asher.haiwu.ai.support.QuestionnaireScale;
 import com.asher.haiwu.ai.support.QuestionnaireScoringSupport;
 import com.asher.haiwu.ai.vo.AnalysisExecuteVO;
 import com.asher.haiwu.ai.vo.TongueAnalysisVO;
-import com.asher.haiwu.client.HealthClient;
-import com.asher.haiwu.client.dto.CarePlanCreateRequest;
-import com.asher.haiwu.client.dto.ConstitutionWritebackRequest;
 import com.asher.haiwu.common.api.ErrorCode;
 import com.asher.haiwu.common.exception.BizException;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -40,9 +37,19 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 原文即「analyzing 为异步队列与前端 4 步进度预留」）。这样既不发明一套线程池，也不让调用方
  * 等一个假的进度——P5 引入真正的异步队列时，只需把管线搬到消费者里，对外契约一字不改。
  *
- * <p><b>事务边界</b>：本地写库（插 {@code TONGUE_ANALYSIS} + 更新 {@code TONGUE_RECORD}）包在
- * {@link TransactionTemplate} 里，两次 Feign 调用（体质回写、方案生成）在事务**之外**——远程写
- * 不能被本地回滚，也不该让长事务持有 DB 连接去等网络（与 {@code OrderAppService} 同一取舍）。
+ * <p><b>事务边界</b>（P5 换轨，路线 §P5「把体质回写纳入 {@code @GlobalTransactional}」）：
+ * 本地写库（插 {@code TONGUE_ANALYSIS} + 更新 {@code TONGUE_RECORD}）仍包在
+ * {@link TransactionTemplate} 里；两次跨库写（体质回写、方案生成）搬进
+ * {@link ConstitutionWritebackService} 的全局事务——它们同落 {@code haiwu_health} 库，
+ * 第二条失败会连第一条一起按 {@code undo_log} 回滚。
+ *
+ * <p>降级契约不变：回写失败只记日志不抛，分析结果照样可读。但顺序是「异常先穿过 Seata
+ * 代理触发回滚，再由本类在代理之外 catch」——在 {@code apply} 内部吞掉异常会让 TC 以为
+ * 成功并提交两个分支，等于没有全局事务。
+ *
+ * <p>这里仍然不用方法级 {@code @Transactional} 包整条管线：判定的本地写与两次跨库写
+ * 不是一个原子单位（判定已经成功，回写属于附带更新），把它们圈进同一个本地事务只会让
+ * 长事务持有 DB 连接去等网络。
  *
  * <p><b>幂等由状态机承担</b>：{@code analyzing} 中重复提交 → {@code 5005}（返回当前进度，不重跑）；
  * {@code analyzed} 后重复提交 → {@code 5002}；{@code uk_tongue_record} 保证一个记录至多一份结果。
@@ -56,7 +63,7 @@ public class TongueAnalysisAppService {
     private final TongueAnalysisService tongueAnalysisService;
     private final TongueRecordService tongueRecordService;
     private final TongueAnalysisMapper tongueAnalysisMapper;
-    private final HealthClient healthClient;
+    private final ConstitutionWritebackService writebackService;
     private final JsonSupport jsonSupport;
     private final TransactionTemplate transactionTemplate;
 
@@ -96,7 +103,16 @@ public class TongueAnalysisAppService {
             throw new BizException(ErrorCode.INTERNAL_ERROR, "分析失败，请稍后重试");
         }
 
-        applySideEffects(record, analysisId, result);
+        // P5：两次跨库写改由独立 bean 的全局事务承担（同类自调用会让 @GlobalTransactional
+        // 代理失效，所以不能留在这里）。降级契约不变：判定结果已在 ai 库提交，回写失败
+        // 只记日志不抛，报告页照样能打开——但此刻 health 侧的两个分支已被 TC 一起回滚，
+        // 不会再留下「体质改写了、方案没生成」的半状态。
+        try {
+            writebackService.apply(record, analysisId, result);
+        } catch (RuntimeException e) {
+            log.warn("体质回写全局事务已回滚 analysisId={} profileId={} err={}",
+                analysisId, record.getHealthProfileId(), e.toString());
+        }
         return analyzingSnapshot(record.getId());
     }
 
@@ -276,64 +292,6 @@ public class TongueAnalysisAppService {
             // 标记失败本身也失败：只记日志，原始异常仍向上抛——不能用一个次生异常盖掉主因
             log.error("标记判定失败状态时出错 recordId={}", record.getId(), e);
         }
-    }
-
-    /**
-     * §5.2 #2 的两次远程写：体质回写 → 方案生成。
-     *
-     * <p>失败**只记日志不抛**：分析结果已经落库，报告页能打开；档案体质与方案是「附带更新」，
-     * 远程抖动时让整次分析返回 500 属于把小问题放大成大问题（与 health 侧 {@code userBasics}
-     * 的降级取舍一致）。幂等由 {@code analysisId} 承担，重放不会产生第二份方案。
-     */
-    private void applySideEffects(TongueRecord record, Long analysisId,
-                                  QuestionnaireScoringSupport.Result result) {
-        LocalDateTime now = LocalDateTime.now();
-        try {
-            ConstitutionWritebackRequest writeback = new ConstitutionWritebackRequest();
-            writeback.setAnalysisId(String.valueOf(analysisId));
-            writeback.setPrimaryConstitution(result.getPrimaryConstitution());
-            writeback.setMainSyndrome(result.getSyndrome());
-            writeback.setConstitutionSource(AiConstants.CONSTITUTION_SOURCE_QUESTIONNAIRE);
-            writeback.setConstitutionAt(now);
-            healthClient.writebackConstitution(record.getHealthProfileId(), writeback);
-        } catch (RuntimeException e) {
-            log.warn("体质回写失败 analysisId={} profileId={} err={}",
-                analysisId, record.getHealthProfileId(), e.toString());
-        }
-        try {
-            healthClient.createCarePlan(buildCarePlan(record, analysisId, result));
-        } catch (RuntimeException e) {
-            log.warn("调理方案生成失败 analysisId={} profileId={} err={}",
-                analysisId, record.getHealthProfileId(), e.toString());
-        }
-    }
-
-    /**
-     * 组装方案请求。{@code groupTitle}/{@code icon} 刻意留空——health 侧
-     * {@code CarePlanAppService.normalizeAdvice} 会按 {@code ADVICE_GROUP_CODES} 补默认中文名与图标，
-     * ai 再写一份就成了两处定义，改一处必漏一处。
-     *
-     * <p>{@code products} 恒空数组：v1.5 没有「体质 → 商品」的选品数据源（§5.2 无 shop 搜索边）。
-     */
-    private CarePlanCreateRequest buildCarePlan(TongueRecord record, Long analysisId,
-                                                QuestionnaireScoringSupport.Result result) {
-        List<CarePlanCreateRequest.AdviceGroup> groups = new ArrayList<>();
-        for (QuestionnaireScoringSupport.AdviceGroup group : result.adviceGroups()) {
-            CarePlanCreateRequest.AdviceGroup target = new CarePlanCreateRequest.AdviceGroup();
-            target.setGroupCode(group.getGroupCode());
-            target.setContent(group.getContent());
-            groups.add(target);
-        }
-        CarePlanCreateRequest request = new CarePlanCreateRequest();
-        request.setProfileId(record.getHealthProfileId());
-        request.setAnalysisId(analysisId);
-        request.setTitle(result.getPrimaryConstitution() + "调理方案");
-        request.setConstitutionType(result.getPrimaryConstitution());
-        request.setSyndrome(result.getSyndrome());
-        request.setSummary(result.summary());
-        request.setAdviceGroups(groups);
-        request.setProducts(List.of());
-        return request;
     }
 
     private AnalysisExecuteVO analyzingSnapshot(Long recordId) {

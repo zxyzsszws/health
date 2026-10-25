@@ -24,6 +24,7 @@ import {
 import { imageFor } from '@/api/shop-assets';
 import { errorMessage } from '@/api/http';
 import { useCartStore } from '@/stores/cart';
+import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
 import { num, yuan } from '@/utils/format';
 import type {
@@ -38,6 +39,7 @@ useReveal();
 const route = useRoute();
 const router = useRouter();
 const cart = useCartStore();
+const user = useUserStore();
 
 const TABS = [
   { key: 'all', label: '全部' },
@@ -166,10 +168,21 @@ async function run(
     await task();
     cart.notify(done);
     await Promise.all([load(), loadCounts()]);
+    // 确认收货的积分经 MQ 异步发放（P5），返回时还没到账；
+    // 后台补拉身份概要，让顶栏积分自己更新，不阻塞列表刷新。
+    void refreshPointsLater();
   } catch (e) {
     cart.notify(errorMessage(e));
   } finally {
     busyId.value = '';
+  }
+}
+
+/** 与订单详情同口径：3s 后拉一次，未变再补一次（消费通常 1s 内完成）。 */
+async function refreshPointsLater() {
+  for (const delay of [3000, 3000]) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    await user.refreshProfile();
   }
 }
 
@@ -202,7 +215,7 @@ function remind(o: OrderCardListVO) {
 }
 
 function confirmRecv(o: OrderCardListVO) {
-  void run(o, () => orderConfirmReceipt(o.id), '已确认收货');
+  void run(o, () => orderConfirmReceipt(o.id), '已确认收货，积分稍后到账');
 }
 
 /** 再次购买：按订单行的 `skuId` + 数量原样加购（§4.2.5 入参是 skuId，不是商品对象）。 */

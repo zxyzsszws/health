@@ -9,6 +9,11 @@ spring:
       discovery:
         server-addr: ${NACOS_ADDR:127.0.0.1:8848}
       config:
+        # 必须显式给 server-addr：Spring Cloud Alibaba 的 config 端**不会**复用
+        # discovery 的 server-addr，缺省回落到 127.0.0.1:8848。宿主机直跑时 Nacos
+        # 恰好在本机，这个问题看不出来；一进容器就变成「自己连自己」，启动期
+        # 81 次重试全部 Connection refused，最终 unhealthy。
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
         import-check:
           enabled: false
   datasource:
@@ -20,6 +25,25 @@ spring:
       initial-size: 2
       min-idle: 2
       max-active: 20
+      # P6 · 慢 SQL 采集。druid-spring-boot-3-starter 的过滤器键是
+      # spring.datasource.druid.filter.stat.*（不是 druid.stat.*），
+      # filters 只是启用名单，具体阈值在 filter 下配。
+      filters: stat,slf4j
+      filter:
+        stat:
+          enabled: true
+          # 本地单表查询正常在 10ms 级，上到 1s 必然是缺索引或笛卡尔积
+          slow-sql-millis: 1000
+          log-slow-sql: true
+          slow-sql-log-level: WARN
+          # merge-sql 会把同模板 SQL 合并，代价是看不出具体参数值；本地排查要的就是那一条
+          merge-sql: false
+        slf4j:
+          enabled: true
+          # 只放行慢 SQL（由 stat 打印）；连接/语句/结果集全关，否则每请求刷屏
+          connection-log-enabled: false
+          statement-log-enabled: false
+          result-set-log-enabled: false
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
@@ -44,7 +68,17 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # prometheus：P6 Grafana 看 QPS/RT/错误率的唯一出口；其余服务同一份口径
+        include: health,info,prometheus,metrics
+  tracing:
+    sampling:
+      # 本地量级全采样；线上由环境变量降采样，别让采样率写死在代码里
+      probability: ${HAIWU_TRACING_SAMPLING:1.0}
+    propagation:
+      type: ${HAIWU_TRACING_PROPAGATION:w3c}
+  zipkin:
+    tracing:
+      endpoint: ${ZIPKIN_ENDPOINT:http://127.0.0.1:9411/api/v2/spans}
 
 haiwu:
   internal:
@@ -53,6 +87,10 @@ haiwu:
     # 与公开 SYS_CONFIG 种子同步；不跨 schema 查询配置（沿用 P1/P3 方式）。
     banned-claims-enabled: ${COMMUNITY_BANNED_CLAIMS_ENABLED:true}
     tag-max: ${COMMUNITY_TAG_MAX:5}
+
+logging:
+  level:
+    com.asher.haiwu: ${HAIWU_LOG_LEVEL:info}
 
 spring.cloud.openfeign.client.config.default:
   connectTimeout: 2000
