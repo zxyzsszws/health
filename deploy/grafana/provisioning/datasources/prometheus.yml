@@ -1,0 +1,20 @@
+# P6 · Grafana 数据源自动装配
+#
+# 为什么要 provisioning 而不是手动点：退出标准是「一条命令起全栈，面板能看到
+# 五个服务的 QPS/RT/错误率」。手动加数据源就不满足这条 —— 全新机器上
+# `--profile full up -d` 之后打开 Grafana 必须已经有数据源和面板。
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    # uid 固定：dashboard JSON 里按 uid 引用，换名字也不会断
+    uid: haiwu-prom
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+      # 与 prometheus.yml 的 scrape_interval 一致，Grafana 据此决定最小步长
+      httpMethod: POST

@@ -1,0 +1,17 @@
+# P6 · Grafana 面板自动装载
+#
+# provider 只扫 /var/lib/grafana/dashboards 这一层，所以 dashboard JSON 平铺放置，
+# 不要嵌套子目录（否则要用 foldersFromFilesStructure 再配一次）。
+apiVersion: 1
+
+providers:
+  - name: haiwu
+    orgId: 1
+    folder: 海屋筹
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

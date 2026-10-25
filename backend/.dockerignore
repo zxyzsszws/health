@@ -1,0 +1,25 @@
+# P6 · 后端构建上下文（backend/）
+#
+# 只放行 6 个可执行 fat jar。target/ 里的 classes、maven-status、generated-sources
+# 以及 3 个库模块的普通 jar 都不进上下文 —— 否则 600 MB 的 backend/ 会被整个打包
+# 给 Docker daemon，每次构建白等几分钟。
+#
+# 注意：本文件在 backend/ 下，上下文根就是 backend/。compose 里六个应用服务
+# 的 build.context 都写 .（= backend/），dockerfile 各自指向 <module>/Dockerfile。
+
+**/target/*
+!**/target/haiwu-user-1.0-SNAPSHOT.jar
+!**/target/haiwu-shop-1.0-SNAPSHOT.jar
+!**/target/haiwu-health-1.0-SNAPSHOT.jar
+!**/target/haiwu-ai-1.0-SNAPSHOT.jar
+!**/target/haiwu-community-1.0-SNAPSHOT.jar
+!**/target/haiwu-gateway-1.0-SNAPSHOT.jar
+
+**/src/**
+**/.mvn/**
+pom.xml
+**/pom.xml
+!**/Dockerfile
+
+*.log
+*.md

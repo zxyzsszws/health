@@ -12,8 +12,21 @@
 #   P0–P2  docker compose up -d                                  # mysql + redis + nacos
 #   媒体    powershell -File scripts/init-minio.ps1                # MinIO + 私有桶/受限账号/增量表
 #   P5 起   docker compose --profile tx --profile observe up -d    # 加分布式事务、消息队列与链路追踪
-#   全停    docker compose --profile media --profile tx --profile observe down
+#   P6 全栈 docker compose --profile full up -d                    # 基础设施 + 6 个应用 + Prometheus + Grafana
+#   全停    docker compose --profile full down
 #   清数据  docker compose down -v                                # 会删掉 mysql/minio 卷，需重新跑 init
+#
+# profile 分层（路线 §7 内存缓解）：
+#   无 profile  → mysql / redis / nacos，任何阶段都要
+#   media       → MinIO
+#   tx          → RabbitMQ / Seata / Sentinel
+#   observe     → Zipkin
+#   full        → 上面全部 + 6 个应用服务 + Prometheus + Grafana
+# 基础设施同时挂在各自的阶段 profile 与 full 上，所以 `--profile full` 一条命令就能起全栈，
+# 而单独跑 `docker compose up -d` 仍然只起三件，不会因为加了 full 而误拉重组件。
+#
+# 应用镜像的构建上下文是 backend/（父 POM 与兄弟模块都在），六个 Dockerfile 各自
+# COPY 自己模块的 fat jar；先 `cd backend && mvn -q package -DskipTests` 再 up。
 #
 # 关于媒体存储的取舍：这里用 MinIO 只是为了给本地一个 S3 协议端点。应用侧要按
 # S3 客户端写，别写 MinIO 专有逻辑；生产上真对象存储（OSS）时，MinIO 与 OSS 的
@@ -148,7 +161,7 @@ services:
   minio:
     image: elestio/minio:latest
     container_name: haiwu-minio
-    profiles: [media]
+    profiles: [media, full]
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-haiwu_dev}
@@ -180,7 +193,7 @@ services:
   rabbitmq:
     image: rabbitmq:4.2-management
     container_name: haiwu-rabbitmq
-    profiles: [tx]
+    profiles: [tx, full]
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-haiwu}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-Haiwu@Dev2026}
@@ -207,7 +220,7 @@ services:
   seata-server:
     image: seataio/seata-server:2.0.0
     container_name: haiwu-seata
-    profiles: [tx]
+    profiles: [tx, full]
     environment:
       SEATA_IP: seata-server
       SEATA_PORT: 8091
@@ -235,7 +248,7 @@ services:
   sentinel-dashboard:
     image: bladex/sentinel-dashboard:1.8.6
     container_name: haiwu-sentinel
-    profiles: [tx]
+    profiles: [tx, full]
     environment:
       JAVA_OPTS: "-Dserver.port=8858 -Dspring.cloud.sentinel.dashboard=8858 -Xms256m -Xmx512m"
       TZ: Asia/Shanghai
@@ -251,16 +264,377 @@ services:
   zipkin:
     image: openzipkin/zipkin:3
     container_name: haiwu-zipkin
-    profiles: [observe]
+    profiles: [observe, full]
     environment:
       TZ: Asia/Shanghai
     ports:
       - "127.0.0.1:9411:9411"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9411/ > /dev/null || exit 1"]
+      # 镜像里没有 curl（busybox 的 wget 与 nc 在），用 curl 会让容器永远 unhealthy
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9411/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 6
+    restart: unless-stopped
+    networks: [haiwu]
+    logging: *default-logging
+
+  # -----------------------------------------------------------
+  # P6 · 六个应用服务
+  #
+  # 共同点：
+  #   · build.context 是 backend/（父 POM 与兄弟模块都在），dockerfile 指向各自模块
+  #   · 依赖 mysql/redis/nacos 健康 + rabbitmq 健康（user/shop 用 MQ），
+  #     health/ai 用 Seata 但不发消息，community/gateway 两者都不需要
+  #   · 容器内访问基础设施一律用**服务名**（mysql / redis / nacos / seata-server），
+  #     不能用 127.0.0.1 —— 那是容器自己的回环，不是宿主机
+  #   · 只绑 127.0.0.1，局域网不可达（与基础设施同一安全口径）
+  #   · 日志走 json-file 轮转，与基础设施共用 x-logging
+  #
+  # 内存：每个 JVM 的 MaxRAMPercentage=70 + mem_limit 1g，
+  # 六个应用合计约 4–5 GB 实际占用；加上基础设施 3 GB 左右，
+  # Docker Desktop 需要调到 10 GB 以上（路线 §7 已写）。
+  # -----------------------------------------------------------
+  haiwu-user:
+    build:
+      context: ./backend
+      dockerfile: haiwu-user/Dockerfile
+    image: haiwu/haiwu-user:1.0-SNAPSHOT
+    container_name: haiwu-user
+    profiles: [full]
+    environment:
+      TZ: Asia/Shanghai
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Haiwu@Dev2026}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-Haiwu@Dev2026}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-haiwu}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-Haiwu@Dev2026}
+      SEATA_TC_SERVER: seata-server:8091
+      SENTINEL_DASHBOARD: sentinel-dashboard:8858
+      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      HAIWU_JWT_SECRET: ${HAIWU_JWT_SECRET:-haiwu-dev-only-jwt-secret-change-me-in-nacos-0123456789}
+      HAIWU_INTERNAL_TOKEN: ${HAIWU_INTERNAL_TOKEN:-haiwu-dev-internal-token}
+      # 媒体：MinIO 只在 media profile 里起，但 user/shop 是唯一用它的两个服务。
+      # 走 full 时 MinIO 也在（profiles 同时挂 media 与 full），地址用容器名。
+      HAIWU_MEDIA_ENABLED: ${HAIWU_MEDIA_ENABLED:-true}
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: ${S3_BUCKET:-haiwu-media}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      # Nacos 里注册的地址必须是容器可达的：这里不覆盖 discovery.ip，
+      # 让 Spring Cloud 自己取容器网卡地址（172.x），网关才能连上。
+      SERVER_ADDRESS: 0.0.0.0
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nacos:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      # temurin 镜像有 curl；打 actuator 而不是端口，能区分「进程活着」与「应用可用」
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    restart: unless-stopped
+    mem_limit: 1g
+    networks: [haiwu]
+    logging: *default-logging
+
+  haiwu-shop:
+    build:
+      context: ./backend
+      dockerfile: haiwu-shop/Dockerfile
+    image: haiwu/haiwu-shop:1.0-SNAPSHOT
+    container_name: haiwu-shop
+    profiles: [full]
+    environment:
+      TZ: Asia/Shanghai
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Haiwu@Dev2026}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-Haiwu@Dev2026}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-haiwu}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-Haiwu@Dev2026}
+      SEATA_TC_SERVER: seata-server:8091
+      SENTINEL_DASHBOARD: sentinel-dashboard:8858
+      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      HAIWU_JWT_SECRET: ${HAIWU_JWT_SECRET:-haiwu-dev-only-jwt-secret-change-me-in-nacos-0123456789}
+      HAIWU_INTERNAL_TOKEN: ${HAIWU_INTERNAL_TOKEN:-haiwu-dev-internal-token}
+      HAIWU_MEDIA_ENABLED: ${HAIWU_MEDIA_ENABLED:-true}
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: ${S3_BUCKET:-haiwu-media}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      SERVER_ADDRESS: 0.0.0.0
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nacos:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8082/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    restart: unless-stopped
+    mem_limit: 1g
+    networks: [haiwu]
+    logging: *default-logging
+
+  haiwu-health:
+    build:
+      context: ./backend
+      dockerfile: haiwu-health/Dockerfile
+    image: haiwu/haiwu-health:1.0-SNAPSHOT
+    container_name: haiwu-health
+    profiles: [full]
+    environment:
+      TZ: Asia/Shanghai
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Haiwu@Dev2026}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-Haiwu@Dev2026}
+      SEATA_TC_SERVER: seata-server:8091
+      SENTINEL_DASHBOARD: sentinel-dashboard:8858
+      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      HAIWU_JWT_SECRET: ${HAIWU_JWT_SECRET:-haiwu-dev-only-jwt-secret-change-me-in-nacos-0123456789}
+      HAIWU_INTERNAL_TOKEN: ${HAIWU_INTERNAL_TOKEN:-haiwu-dev-internal-token}
+      HAIWU_MEDIA_ENABLED: "false"
+      SERVER_ADDRESS: 0.0.0.0
+    ports:
+      - "127.0.0.1:8083:8083"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nacos:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8083/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    restart: unless-stopped
+    mem_limit: 1g
+    networks: [haiwu]
+    logging: *default-logging
+
+  haiwu-ai:
+    build:
+      context: ./backend
+      dockerfile: haiwu-ai/Dockerfile
+    image: haiwu/haiwu-ai:1.0-SNAPSHOT
+    container_name: haiwu-ai
+    profiles: [full]
+    environment:
+      TZ: Asia/Shanghai
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Haiwu@Dev2026}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-Haiwu@Dev2026}
+      SEATA_TC_SERVER: seata-server:8091
+      SENTINEL_DASHBOARD: sentinel-dashboard:8858
+      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      HAIWU_JWT_SECRET: ${HAIWU_JWT_SECRET:-haiwu-dev-only-jwt-secret-change-me-in-nacos-0123456789}
+      HAIWU_INTERNAL_TOKEN: ${HAIWU_INTERNAL_TOKEN:-haiwu-dev-internal-token}
+      HAIWU_MEDIA_ENABLED: "false"
+      SERVER_ADDRESS: 0.0.0.0
+    ports:
+      - "127.0.0.1:8084:8084"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nacos:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8084/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    restart: unless-stopped
+    mem_limit: 1g
+    networks: [haiwu]
+    logging: *default-logging
+
+  haiwu-community:
+    build:
+      context: ./backend
+      dockerfile: haiwu-community/Dockerfile
+    image: haiwu/haiwu-community:1.0-SNAPSHOT
+    container_name: haiwu-community
+    profiles: [full]
+    environment:
+      TZ: Asia/Shanghai
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Haiwu@Dev2026}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-Haiwu@Dev2026}
+      SENTINEL_DASHBOARD: sentinel-dashboard:8858
+      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      HAIWU_JWT_SECRET: ${HAIWU_JWT_SECRET:-haiwu-dev-only-jwt-secret-change-me-in-nacos-0123456789}
+      HAIWU_INTERNAL_TOKEN: ${HAIWU_INTERNAL_TOKEN:-haiwu-dev-internal-token}
+      HAIWU_MEDIA_ENABLED: "false"
+      SERVER_ADDRESS: 0.0.0.0
+    ports:
+      - "127.0.0.1:8085:8085"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nacos:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8085/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    restart: unless-stopped
+    mem_limit: 1g
+    networks: [haiwu]
+    logging: *default-logging
+
+  haiwu-gateway:
+    build:
+      context: ./backend
+      dockerfile: haiwu-gateway/Dockerfile
+    image: haiwu/haiwu-gateway:1.0-SNAPSHOT
+    container_name: haiwu-gateway
+    profiles: [full]
+    environment:
+      TZ: Asia/Shanghai
+      NACOS_ADDR: nacos:8848
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-Haiwu@Dev2026}
+      SENTINEL_DASHBOARD: sentinel-dashboard:8858
+      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      HAIWU_JWT_SECRET: ${HAIWU_JWT_SECRET:-haiwu-dev-only-jwt-secret-change-me-in-nacos-0123456789}
+      SERVER_ADDRESS: 0.0.0.0
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
+      nacos:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+    mem_limit: 1g
+    networks: [haiwu]
+    logging: *default-logging
+
+  # -----------------------------------------------------------
+  # P6 · Prometheus — 指标抓取（Grafana 面板的唯一数据源）
+  # 无鉴权、只绑回环：本地栈里它不该被外部访问
+  # -----------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: haiwu-prometheus
+    profiles: [observe, full]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # 本地验收不需要 15 天的默认保留，7 天足够且省磁盘
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      # prometheus 镜像里没有 curl（它是 busybox 基础），用 wget
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9090/-/healthy || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+    networks: [haiwu]
+    logging: *default-logging
+
+  # -----------------------------------------------------------
+  # P6 · Grafana — 面板
+  # 数据源与面板都由 provisioning 自动装载，起完直接有图，不用手点
+  # -----------------------------------------------------------
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: haiwu-grafana
+    profiles: [observe, full]
+    environment:
+      TZ: Asia/Shanghai
+      # 匿名只读：本地不想每次登录。生产必须关掉并接真实鉴权。
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_DEFAULT_THEME: light
+      # 面板里的中文标题要能正常渲染，容器默认字体够用，这里只是显式声明
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/haiwu-overview.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     restart: unless-stopped
     networks: [haiwu]
     logging: *default-logging
@@ -271,3 +645,5 @@ volumes:
   nacos-data:
   minio-data:
   rabbitmq-data:
+  prometheus-data:
+  grafana-data:

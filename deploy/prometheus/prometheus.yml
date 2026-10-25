@@ -1,0 +1,69 @@
+# P6 · Prometheus 抓取配置
+#
+# 数据源：六个服务都通过 micrometer-registry-prometheus 暴露 /actuator/prometheus，
+# 指标名是 Spring Boot 3.x 的标准名（http_server_requests_seconds_*）。
+#
+# 为什么用服务名而不是 127.0.0.1：本文件被挂进 prometheus 容器，
+# 它解析的是 compose 网络内的 DNS（haiwu-user → 容器 IP）。
+# 宿主机直连的 8081 在容器里是访问不到的。
+#
+# scrape_interval 15s 是 Grafana 面板 rate(...[1m]) 的下限约束：
+# 采样间隔必须显著小于 rate 窗口，否则 rate 里只有 4 个点，抖动会被放大。
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    stack: haiwu-local
+
+scrape_configs:
+  # 自身，用于确认 Prometheus 活着
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+
+  # 五个业务服务。job 名与 Grafana 面板的 instance 标签一致。
+  - job_name: haiwu-user
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["haiwu-user:8081"]
+        labels:
+          service: haiwu-user
+
+  - job_name: haiwu-shop
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["haiwu-shop:8082"]
+        labels:
+          service: haiwu-shop
+
+  - job_name: haiwu-health
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["haiwu-health:8083"]
+        labels:
+          service: haiwu-health
+
+  - job_name: haiwu-ai
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["haiwu-ai:8084"]
+        labels:
+          service: haiwu-ai
+
+  - job_name: haiwu-community
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["haiwu-community:8085"]
+        labels:
+          service: haiwu-community
+
+  # 网关单独一个 job：它是 WebFlux，指标同样落在 http_server_requests_seconds，
+  # 但 uri 标签是路由级（/api/v1/shop/**），与下游服务的真实 uri 不是同一口径，
+  # 面板里分开看才有意义（网关的 RT 含转发开销）。
+  - job_name: haiwu-gateway
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["haiwu-gateway:8080"]
+        labels:
+          service: haiwu-gateway
