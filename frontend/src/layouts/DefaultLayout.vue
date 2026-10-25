@@ -1,11 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+/**
+ * 全站布局。
+ *
+ * <p>层级从 5 层压到 3 层：masthead（品牌 / 搜索 / 购物车 / 头像菜单）→ 主导航
+ * （商城 / 健康 / 社区）→ 页脚。原来的 utility 条把「你好、会员等级、我的订单、
+ * 养生社区、深色」和主导航重复了一遍，热搜条又把 4 个搜索词摊在页面顶部，两者都删除。
+ *
+ * <p>账户类入口（个人中心 / 我的订单 / 我的收藏 / 地址 / 退出）收进右上角头像下拉，
+ * 主导航只留三个业务域，这是「找不到功能」的主要解法。
+ */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import BrandLogo from '@/components/BrandLogo.vue';
+import ConfirmHost from '@/components/ConfirmHost.vue';
 import { useCartStore } from '@/stores/cart';
 import { useConfigStore } from '@/stores/config';
 import { useUserStore } from '@/stores/user';
+import { confirmAction } from '@/composables/useConfirm';
 
 const route = useRoute();
 const router = useRouter();
@@ -18,18 +30,27 @@ const keyword = ref('');
 const suggestOpen = ref(false);
 const navStuck = ref(false);
 const mobileMenuOpen = ref(false);
+const accountOpen = ref(false);
+const accountWrap = ref<HTMLElement | null>(null);
+const accountBtn = ref<HTMLButtonElement | null>(null);
 
 const sentinel = ref<HTMLElement | null>(null);
 let observer: IntersectionObserver | null = null;
 
+/** 主导航只有三个业务域；购物车是图标，账户在头像菜单。 */
 const navs = [
-  { label: '商城首页', to: '/shop', nav: 'shop' },
-  { label: '全部商品', to: '/shop/list', nav: 'list' },
-  { label: '购物车', to: '/cart', nav: 'cart' },
-  { label: '健康档案', to: '/health', nav: 'health' },
-  { label: '体质自评', to: '/ai/tongue', nav: 'ai' },
-  { label: '养生社区', to: '/community', nav: 'community' },
-  { label: '个人中心', to: '/user', nav: 'user' },
+  { label: '商城', to: '/shop', nav: 'shop' },
+  { label: '健康', to: '/health', nav: 'health' },
+  { label: '社区', to: '/community', nav: 'community' },
+];
+
+/** 账户下拉：只放真正有页面的入口，未开通能力不出现在这里。 */
+const accountLinks = [
+  { label: '个人中心', icon: 'user-circle', to: '/user' },
+  { label: '我的订单', icon: 'package', to: '/user/orders' },
+  { label: '我的收藏', icon: 'star', to: '/user/favorites' },
+  { label: '收货地址', icon: 'map-pin', to: '/user/addresses' },
+  { label: '会员资料', icon: 'file-text', to: '/user/profile' },
 ];
 
 const activeNav = computed(() => (route.meta.nav as string) || 'shop');
@@ -52,11 +73,52 @@ function closeMobile() {
   mobileMenuOpen.value = false;
 }
 
-watch(() => route.fullPath, closeMobile);
+function onDocumentClick(event: MouseEvent) {
+  if (!accountOpen.value) return;
+  if (accountWrap.value?.contains(event.target as Node)) return;
+  accountOpen.value = false;
+}
+
+/** 头像下拉是普通 popover，不走 AppModal 的弹窗栈，Esc 需要单独处理。 */
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return;
+  if (mobileMenuOpen.value) {
+    mobileMenuOpen.value = false;
+    return;
+  }
+  if (!accountOpen.value) return;
+  accountOpen.value = false;
+  accountBtn.value?.focus();
+}
+
+/** 移动端抽屉盖住整屏，展开时锁住 body 滚动，收起/换页时复原。 */
+watch(mobileMenuOpen, (open) => {
+  document.body.style.overflow = open ? 'hidden' : '';
+});
+
+async function logout() {
+  accountOpen.value = false;
+  const ok = await confirmAction({
+    title: '退出登录？',
+    body: '退出后需要重新验证手机号才能查看账号数据。',
+    confirmText: '退出登录',
+  });
+  if (!ok) return;
+  await user.logout();
+  cart.reset();
+  router.push('/shop');
+}
+
+watch(() => route.fullPath, () => {
+  closeMobile();
+  accountOpen.value = false;
+});
 
 onMounted(() => {
   // SYS_CONFIG 全站可见（页脚包邮文案、购物车门槛），进站先拉一次
   void config.ensureLoaded();
+  document.addEventListener('click', onDocumentClick);
+  document.addEventListener('keydown', onDocumentKeydown);
   if (!sentinel.value) return;
   observer = new IntersectionObserver(([entry]) => (navStuck.value = !entry.isIntersecting), {
     threshold: 0,
@@ -64,47 +126,20 @@ onMounted(() => {
   observer.observe(sentinel.value);
 });
 
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  document.removeEventListener('click', onDocumentClick);
+  document.removeEventListener('keydown', onDocumentKeydown);
+  if (mobileMenuOpen.value) document.body.style.overflow = '';
+});
 </script>
 
 <template>
   <div class="shell">
-    <div class="utility">
-      <div class="container utility-inner">
-        <p class="utility-note">
-          <Icon name="seal-check" :size="15" />
-          <span>日常健康记录与问卷自评，个人档案按登录账号隔离</span>
-        </p>
-        <nav class="utility-links">
-          <template v-if="user.loggedIn">
-            <RouterLink to="/user">你好，{{ user.nickname }}</RouterLink>
-            <span class="sep"></span>
-            <RouterLink to="/user">会员等级 {{ user.level }}</RouterLink>
-            <span class="sep"></span>
-            <RouterLink to="/user/orders">我的订单</RouterLink>
-            <span class="sep"></span>
-            <RouterLink to="/community">养生社区</RouterLink>
-          </template>
-          <template v-else>
-            <RouterLink to="/login">登录</RouterLink>
-            <span class="sep"></span>
-            <RouterLink to="/login?mode=register">注册</RouterLink>
-            <span class="sep"></span>
-            <RouterLink to="/shop/list">浏览商品</RouterLink>
-          </template>
-          <span class="sep"></span>
-          <button class="theme-btn" type="button" @click="user.toggleTheme()">
-            <Icon :name="user.theme === 'dark' ? 'sun' : 'sun-dim'" :size="14" />
-            <span>{{ user.theme === 'dark' ? '浅色' : '深色' }}</span>
-          </button>
-        </nav>
-      </div>
-    </div>
-
     <header class="masthead">
       <div class="container masthead-inner">
         <RouterLink to="/shop" class="brand">
-          <span class="brand-mark"><BrandLogo :size="27" /></span>
+          <span class="brand-mark"><BrandLogo :size="26" /></span>
           <span class="brand-text">
             <strong>海屋筹</strong>
             <em>HAIWU CHOU</em>
@@ -119,7 +154,6 @@ onBeforeUnmount(() => observer?.disconnect());
               placeholder="搜索商品名称、品牌或关键词"
               aria-label="搜索商品"
               @focus="suggestOpen = true"
-              @blur="suggestOpen = false"
               @keyup.enter="submitSearch()"
             />
             <button class="btn primary search-go" type="button" @click="submitSearch()">
@@ -139,35 +173,94 @@ onBeforeUnmount(() => observer?.disconnect());
         </div>
 
         <div class="masthead-actions">
-          <RouterLink to="/cart" class="cart-btn">
+          <button class="theme-btn" type="button" :aria-label="user.theme === 'dark' ? '切换浅色' : '切换深色'" @click="user.toggleTheme()">
+            <Icon :name="user.theme === 'dark' ? 'sun' : 'sun-dim'" :size="17" />
+          </button>
+
+          <RouterLink to="/cart" class="cart-btn" aria-label="购物车">
             <Icon name="cart-simple" :size="20" />
-            <span>购物车</span>
             <b v-if="cart.count" class="cart-badge num">{{ cart.count }}</b>
           </RouterLink>
-          <RouterLink :to="user.loggedIn ? '/user' : '/login'" class="account">
-            <span class="avatar"><img v-if="user.profile?.avatarUrl" :src="user.profile.avatarUrl" alt="头像" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" /><template v-else>{{ user.loggedIn ? user.nickname.slice(0, 1) : '?' }}</template></span>
-            <span class="account-text">
-              <strong>{{ user.loggedIn ? user.nickname : '登录 / 注册' }}</strong>
-              <em class="num">{{ user.loggedIn ? `${user.points} 积分` : '未登录' }}</em>
-            </span>
-          </RouterLink>
+
+          <div ref="accountWrap" class="account-wrap">
+            <button
+              ref="accountBtn"
+              class="account-btn"
+              type="button"
+              :aria-expanded="accountOpen"
+              aria-haspopup="menu"
+              @click="accountOpen = !accountOpen"
+            >
+              <span class="avatar">
+                <img
+                  v-if="user.profile?.avatarUrl"
+                  :src="user.profile.avatarUrl"
+                  alt=""
+                  style="width: 100%; height: 100%; object-fit: cover; border-radius: inherit"
+                />
+                <template v-else>{{ user.loggedIn ? user.nickname.slice(0, 1) : '?' }}</template>
+              </span>
+              <span class="account-text">
+                <strong>{{ user.loggedIn ? user.nickname : '登录 / 注册' }}</strong>
+                <em v-if="user.loggedIn" class="num">{{ user.points }} 积分</em>
+                <em v-else>点此登录</em>
+              </span>
+              <Icon name="caret-down" :size="12" class="caret" />
+            </button>
+
+            <Transition name="menu">
+              <div v-if="accountOpen" class="account-menu" role="menu">
+                <template v-if="user.loggedIn">
+                  <p class="menu-head">
+                    <span class="menu-name">{{ user.nickname }}</span>
+                    <span class="menu-sub">{{ user.level }} · <b class="num">{{ user.points }}</b> 积分</span>
+                  </p>
+                  <RouterLink
+                    v-for="link in accountLinks"
+                    :key="link.to"
+                    :to="link.to"
+                    class="menu-row"
+                    role="menuitem"
+                  >
+                    <Icon :name="link.icon" :size="15" />
+                    <span>{{ link.label }}</span>
+                  </RouterLink>
+                  <div class="menu-sep"></div>
+                  <button class="menu-row danger" type="button" role="menuitem" @click="logout">
+                    <Icon name="x" :size="15" />
+                    <span>退出登录</span>
+                  </button>
+                </template>
+                <template v-else>
+                  <RouterLink to="/login" class="menu-row" role="menuitem">
+                    <Icon name="user-circle" :size="15" /><span>登录</span>
+                  </RouterLink>
+                  <RouterLink to="/login?mode=register" class="menu-row" role="menuitem">
+                    <Icon name="sparkle" :size="15" /><span>注册新账号</span>
+                  </RouterLink>
+                  <div class="menu-sep"></div>
+                  <RouterLink to="/shop/list" class="menu-row" role="menuitem">
+                    <Icon name="grid" :size="15" /><span>浏览全部商品</span>
+                  </RouterLink>
+                </template>
+              </div>
+            </Transition>
+          </div>
         </div>
 
-        <button class="hamburger icon-btn" type="button" aria-label="打开菜单" @click="mobileMenuOpen = !mobileMenuOpen">
+        <button
+          class="hamburger icon-btn"
+          type="button"
+          :aria-label="mobileMenuOpen ? '关闭菜单' : '打开菜单'"
+          @click="mobileMenuOpen = !mobileMenuOpen"
+        >
           <Icon :name="mobileMenuOpen ? 'x' : 'grid'" :size="18" />
         </button>
       </div>
-      <p class="hot-strip container">
-        <span>热搜</span>
-        <button v-for="word in hotWords.slice(0, 4)" :key="word" type="button" @click="submitSearch(word)">
-          {{ word }}
-        </button>
-        <RouterLink to="/shop/list" class="hot-more">全部商品</RouterLink>
-      </p>
     </header>
 
     <div ref="sentinel" class="sentinel"></div>
-    <nav class="mainnav" :class="{ stuck: navStuck }">
+    <nav class="mainnav" :class="{ stuck: navStuck }" aria-label="主导航">
       <div class="container mainnav-inner">
         <RouterLink
           v-for="item in navs"
@@ -178,9 +271,13 @@ onBeforeUnmount(() => observer?.disconnect());
         >
           {{ item.label }}
         </RouterLink>
-        <RouterLink to="/ai/tongue" class="nav-promo">
+        <RouterLink to="/shop/list" class="nav-sub" :class="{ on: activeNav === 'list' }">
+          <Icon name="grid" :size="14" />
+          <span>全部分类</span>
+        </RouterLink>
+        <RouterLink to="/health/assessment" class="nav-promo">
           <Icon name="scan" :size="15" />
-          <span>体质自评，九维得分</span>
+          <span>体质自评</span>
         </RouterLink>
       </div>
     </nav>
@@ -188,6 +285,11 @@ onBeforeUnmount(() => observer?.disconnect());
     <Transition name="sheet">
       <div v-if="mobileMenuOpen" class="mobile-sheet">
         <RouterLink v-for="item in navs" :key="item.to" :to="item.to">{{ item.label }}</RouterLink>
+        <RouterLink to="/shop/list">全部分类</RouterLink>
+        <RouterLink to="/cart">购物车<span v-if="cart.count" class="num">{{ cart.count }}</span></RouterLink>
+        <RouterLink :to="user.loggedIn ? '/user' : '/login'">
+          {{ user.loggedIn ? '个人中心' : '登录 / 注册' }}
+        </RouterLink>
       </div>
     </Transition>
 
@@ -213,8 +315,8 @@ onBeforeUnmount(() => observer?.disconnect());
               <RouterLink to="/shop/list?cat=1">养生茶饮</RouterLink><RouterLink to="/shop/list?cat=4">滋补膏粉</RouterLink><RouterLink to="/shop/list?cat=3">艾灸理疗</RouterLink><RouterLink to="/shop/list?cat=5">家庭监测</RouterLink>
             </section>
             <section>
-              <h4>服务</h4>
-              <RouterLink to="/ai/tongue">体质自评</RouterLink><RouterLink to="/health">健康档案与方案</RouterLink><RouterLink to="/community">养生社区</RouterLink><span>随访提醒（未开放）</span>
+              <h4>健康</h4>
+              <RouterLink to="/health">健康概览</RouterLink><RouterLink to="/health/profile">健康档案</RouterLink><RouterLink to="/health/vitals">体征记录</RouterLink><RouterLink to="/health/plan">调理方案</RouterLink>
             </section>
             <section>
               <h4>帮助</h4>
@@ -239,6 +341,8 @@ onBeforeUnmount(() => observer?.disconnect());
         <RouterLink to="/cart" @click="cart.toast = ''">去购物车</RouterLink>
       </div>
     </Transition>
+
+    <ConfirmHost />
   </div>
 </template>
 
@@ -249,80 +353,21 @@ onBeforeUnmount(() => observer?.disconnect());
   min-height: 100dvh;
 }
 
-/* utility tier */
-.utility {
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--ink-3);
-}
-
-.utility-inner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  height: 34px;
-}
-
-.utility-note {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-
-  :deep(svg) {
-    color: var(--brand);
-    flex: none;
-  }
-}
-
-.utility-links {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-
-  a:hover,
-  .theme-btn:hover {
-    color: var(--brand);
-  }
-
-  .sep {
-    width: 1px;
-    height: 10px;
-    background: var(--line-2);
-  }
-}
-
-.theme-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
 /* masthead
-   层序：sticky 主导航 40 < masthead 60 < 购物车抽屉 80/90
-   头部高于导航，搜索联想面板才不会被导航条压住 */
+   层序：sticky 主导航 40 < masthead 60 < 购物车抽屉 80/90 < 弹窗 200 */
 .masthead {
   position: relative;
   z-index: 60;
   background: var(--surface);
-  padding: 16px 0 8px;
+  border-bottom: 1px solid var(--line);
 }
 
 .masthead-inner {
   display: grid;
-  grid-template-columns: auto minmax(280px, 620px) auto;
+  grid-template-columns: auto minmax(240px, 1fr) auto;
   align-items: center;
-  gap: 28px;
+  gap: 24px;
+  height: 68px;
 }
 
 .brand {
@@ -334,8 +379,8 @@ onBeforeUnmount(() => observer?.disconnect());
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   border-radius: var(--radius-md);
   background: var(--brand);
   color: var(--on-brand);
@@ -347,7 +392,7 @@ onBeforeUnmount(() => observer?.disconnect());
   line-height: 1.1;
 
   strong {
-    font-size: 19px;
+    font-size: 18px;
     letter-spacing: 0.02em;
   }
 
@@ -361,12 +406,14 @@ onBeforeUnmount(() => observer?.disconnect());
 
 .search {
   position: relative;
+  max-width: 600px;
+  width: 100%;
 }
 
 .search-box {
   display: flex;
   align-items: center;
-  height: 44px;
+  height: 42px;
   padding: 3px 3px 3px 16px;
   border: 1.5px solid var(--brand);
   border-radius: var(--radius-pill);
@@ -393,8 +440,8 @@ onBeforeUnmount(() => observer?.disconnect());
   }
 
   .search-go {
-    height: 36px;
-    padding: 0 20px;
+    height: 34px;
+    padding: 0 18px;
   }
 }
 
@@ -441,21 +488,37 @@ onBeforeUnmount(() => observer?.disconnect());
 .masthead-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+}
+
+.theme-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink-2);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--brand-line);
+    color: var(--brand);
+    background: var(--brand-tint);
+  }
 }
 
 .cart-btn {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+  display: grid;
+  place-items: center;
+  width: 40px;
   height: 40px;
-  padding: 0 18px;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-pill);
   background: var(--surface-2);
-  font-weight: 600;
-  cursor: pointer;
+  color: var(--ink);
   transition: border-color 0.2s, color 0.2s, transform 0.18s var(--ease);
 
   &:hover {
@@ -470,28 +533,47 @@ onBeforeUnmount(() => observer?.disconnect());
 
 .cart-badge {
   position: absolute;
-  top: -6px;
-  right: -4px;
-  min-width: 19px;
-  height: 19px;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
   background: var(--trade);
   color: var(--on-strong);
   font-size: 11px;
-  line-height: 19px;
+  line-height: 18px;
+  text-align: center;
 }
 
-.account {
+/* ---------- 头像菜单 ---------- */
+.account-wrap {
+  position: relative;
+}
+
+.account-btn {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
+  padding: 3px 8px 3px 3px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    border-color: var(--line-2);
+    background: var(--surface-2);
+  }
 
   .avatar {
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    flex: none;
+    width: 34px;
+    height: 34px;
     border-radius: var(--radius-pill);
     background: var(--brand-tint);
     border: 1px solid var(--brand-line);
@@ -501,48 +583,123 @@ onBeforeUnmount(() => observer?.disconnect());
 
   .account-text {
     display: grid;
+    justify-items: start;
     line-height: 1.25;
+    max-width: 110px;
 
     strong {
+      overflow: hidden;
+      max-width: 100%;
       font-size: 13px;
       font-weight: 600;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     em {
       font-style: normal;
-      font-size: 11px;
       color: var(--ink-3);
+      font-size: 11px;
+    }
+  }
+
+  .caret {
+    color: var(--ink-3);
+  }
+}
+
+.account-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 70;
+  width: 216px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.menu-head {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+
+  .menu-name {
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+
+  .menu-sub {
+    color: var(--ink-3);
+    font-size: 11.5px;
+
+    b {
+      color: var(--brand);
+      font-weight: 700;
     }
   }
 }
 
-.hot-strip {
+.menu-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--ink-3);
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
 
-  button {
-    border: 0;
-    background: none;
-    color: var(--ink-2);
-    font-size: 12px;
-    cursor: pointer;
+  :deep(svg) {
+    flex: none;
+    color: var(--ink-3);
+  }
 
-    &:hover {
+  &:hover {
+    background: var(--brand-tint);
+    color: var(--brand);
+
+    :deep(svg) {
       color: var(--brand);
     }
   }
 
-  .hot-more {
-    margin-left: auto;
-    color: var(--brand);
+  &.danger:hover {
+    background: var(--trade-tint);
+    color: var(--trade);
+
+    :deep(svg) {
+      color: var(--trade);
+    }
   }
 }
 
-/* main nav */
+.menu-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--line);
+}
+
+.menu-enter-active,
+.menu-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s var(--ease);
+}
+
+.menu-enter-from,
+.menu-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* ---------- main nav ---------- */
 .sentinel {
   height: 1px;
 }
@@ -552,7 +709,6 @@ onBeforeUnmount(() => observer?.disconnect());
   top: 0;
   z-index: 40;
   background: var(--surface);
-  border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   transition: box-shadow 0.25s var(--ease);
 
@@ -564,15 +720,15 @@ onBeforeUnmount(() => observer?.disconnect());
 .mainnav-inner {
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 46px;
+  gap: 2px;
+  height: 44px;
 }
 
 .nav-item {
   position: relative;
-  padding: 0 16px;
-  height: 46px;
-  line-height: 46px;
+  padding: 0 18px;
+  height: 44px;
+  line-height: 44px;
   font-size: 15px;
   color: var(--ink-2);
   white-space: nowrap;
@@ -588,13 +744,29 @@ onBeforeUnmount(() => observer?.disconnect());
     &::after {
       content: '';
       position: absolute;
-      left: 16px;
-      right: 16px;
-      bottom: 8px;
+      left: 18px;
+      right: 18px;
+      bottom: 7px;
       height: 2px;
       border-radius: var(--radius-pill);
       background: var(--brand);
     }
+  }
+}
+
+.nav-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  height: 44px;
+  color: var(--ink-3);
+  font-size: 13.5px;
+  white-space: nowrap;
+
+  &:hover,
+  &.on {
+    color: var(--brand);
   }
 }
 
@@ -604,11 +776,11 @@ onBeforeUnmount(() => observer?.disconnect());
   gap: 6px;
   margin-left: auto;
   padding: 0 14px;
-  height: 30px;
+  height: 28px;
   border-radius: var(--radius-pill);
   background: var(--brand-tint);
   color: var(--brand);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -623,10 +795,10 @@ onBeforeUnmount(() => observer?.disconnect());
 
 .page {
   flex: 1;
-  padding: 20px 0 44px;
+  padding: 18px 0 44px;
 }
 
-/* footer */
+/* ---------- footer ---------- */
 .site-foot {
   border-top: 1px solid var(--line);
   background: var(--surface);
@@ -758,76 +930,64 @@ onBeforeUnmount(() => observer?.disconnect());
 .toast-enter-from,
 .toast-leave-to {
   opacity: 0;
-  transform: translate(-50%, 12px);
+  transform: translate(-50%, 8px);
 }
 
 .sheet-enter-active,
 .sheet-leave-active {
-  transition: opacity 0.2s, transform 0.2s;
+  transition: opacity 0.2s;
 }
 
 .sheet-enter-from,
 .sheet-leave-to {
   opacity: 0;
-  transform: translateY(-8px);
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 900px) {
   .masthead-inner {
     grid-template-columns: auto 1fr auto;
-    gap: 16px;
+    gap: 14px;
   }
 
-  .hot-strip {
-    display: none;
-  }
-}
-
-@media (max-width: 860px) {
-  .utility {
+  .search {
     display: none;
   }
 
-  .masthead-inner {
-    grid-template-columns: auto 1fr auto auto;
-    padding-bottom: 4px;
-  }
-
-  .brand-text {
-    display: none;
-  }
-
-  .account .account-text {
-    display: none;
-  }
-
-  .cart-btn span {
-    display: none;
-  }
-
-  .cart-btn {
-    padding: 0 12px;
-  }
-
-  .mainnav {
+  .account-text,
+  .nav-sub {
     display: none;
   }
 
   .hamburger {
-    display: grid;
+    display: inline-grid;
+  }
+
+  .nav-promo {
+    font-size: 12px;
   }
 
   .mobile-sheet {
-    display: grid;
-    gap: 2px;
-    padding: 8px 16px 14px;
+    position: sticky;
+    top: 44px;
+    z-index: 45;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 8px 16px;
     border-bottom: 1px solid var(--line);
     background: var(--surface);
 
     a {
-      padding: 10px 0;
-      border-bottom: 1px solid var(--line);
-      font-size: 15px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex: none;
+      padding: 6px 14px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-pill);
+      color: var(--ink-2);
+      font-size: 13px;
+      white-space: nowrap;
     }
   }
 
@@ -837,30 +997,12 @@ onBeforeUnmount(() => observer?.disconnect());
 
   .foot-cols {
     grid-template-columns: 1fr;
-    gap: 24px;
-  }
-}
-
-@media (max-width: 520px) {
-  .search-box .search-go span {
-    display: none;
-  }
-
-  .masthead-inner {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    gap: 10px;
-  }
-
-  .account {
-    display: none;
-  }
-
-  .hot-strip .hot-more {
-    display: none;
+    gap: 20px;
   }
 
   .foot-links {
     grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
   }
 }
 </style>

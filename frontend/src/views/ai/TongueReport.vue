@@ -76,18 +76,18 @@ onBeforeUnmount(() => { generation++; });
 </script>
 
 <template>
-  <div class="container tongue-page">
-    <nav class="crumbs"><RouterLink to="/ai/tongue">体质自评</RouterLink><Icon name="caret-right" :size="12" /><span>报告详情</span></nav>
+  <div class="tongue-page">
+    <nav class="crumbs"><RouterLink to="/health/assessment">体质自评</RouterLink><Icon name="caret-right" :size="12" /><span>报告详情</span></nav>
     <p v-if="loading" class="card">正在读取报告…</p>
     <div v-else-if="error" class="card empty" role="alert"><strong>报告读取失败</strong><p>{{ error }}</p><button class="btn ghost sm" @click="load">重试</button></div>
     <template v-else-if="detail">
       <section class="card head">
         <p class="eyebrow">问卷体质判定结果</p>
-        <h1>{{ detail.syndrome }}</h1>
+        <h2 class="report-title">{{ detail.syndrome }}</h2>
         <p class="note">采集于 {{ record?.captureTime }} · 判定于 {{ detail.analyzedAt }}</p>
         <p v-if="record?.environment" class="note">{{ record.environment.device || '未记录设备' }} · {{ record.environment.light || '未记录光线' }}</p>
         <p class="summary">{{ detail.summary }}</p>
-        <RouterLink class="btn ghost sm" to="/ai/tongue">重新自评</RouterLink>
+        <RouterLink class="btn ghost sm" to="/health/assessment">重新自评</RouterLink>
       </section>
       <div class="tp-cols">
         <div class="tp-main">
@@ -121,7 +121,7 @@ onBeforeUnmount(() => { generation++; });
               <ul class="plan"><li v-for="group in plan.adviceGroups" :key="group.groupCode"><strong>{{ group.groupTitle }}</strong><p v-for="line in group.content" :key="line">{{ line }}</p><small v-if="group.evidence">{{ group.evidence }}</small></li></ul>
             </template>
             <p v-else class="note">暂无关联方案。方案生成失败不影响本次判定结果。</p>
-            <RouterLink class="btn ghost sm" to="/health">查看健康档案与当前方案</RouterLink>
+            <RouterLink class="btn ghost sm" to="/health/plan">查看健康档案与当前方案</RouterLink>
           </section>
           <section class="card block"><h2>判定来源</h2><p class="note">{{ detail.engineCode }} · {{ detail.engineVersion }}</p><p class="note">体质得分来自问卷自评，不从照片推测。照片不上传、不保存。</p></section>
         </aside>
@@ -134,7 +134,8 @@ onBeforeUnmount(() => { generation++; });
 .tongue-page, .tp-main, .tp-side { display: grid; gap: 18px; }
 .crumbs { display: flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 13px; }
 .card { padding: 22px; h2 { font-size: 18px; margin-bottom: 14px; } h3 { font-size: 15px; } }
-.head h1 { font-size: 28px; margin: 6px 0; }
+.head h1,
+.head .report-title { font-size: 24px; margin: 6px 0; font-weight: 700; letter-spacing: -0.02em; }
 .eyebrow { color: var(--brand); font-size: 13px; }
 .note { color: var(--ink-3); font-size: 12px; line-height: 1.8; }
 .summary { line-height: 1.8; font-size: 14px; margin: 16px 0; }

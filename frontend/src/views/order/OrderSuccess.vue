@@ -149,7 +149,7 @@ const nextRows = [
     label: '体质自评',
     line: '按问卷结果查看调理建议，供日常参考',
     icon: 'scan',
-    to: '/ai/tongue',
+    to: '/health/assessment',
   },
 ];
 </script>

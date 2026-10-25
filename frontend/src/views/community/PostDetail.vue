@@ -6,6 +6,7 @@ import { ApiError, errorMessage } from '@/api/http';
 import { useUserStore } from '@/stores/user';
 import CommunityMarkdown from '@/components/CommunityMarkdown.vue';
 import CommunityComment from '@/components/CommunityComment.vue';
+import { confirmAction } from '@/composables/useConfirm';
 const route = useRoute(), router = useRouter(), user = useUserStore();
 const id = computed(() => String(route.params.id));
 const post = ref<api.PostDetail | null>(null), comments = ref<api.Comment[]>([]);
@@ -38,8 +39,27 @@ async function submit() {
   });
 }
 async function removePost() {
-  if (!window.confirm('确认删除此帖子？')) return;
+  const ok = await confirmAction({
+    title: '删除这篇帖子？',
+    body: post.value?.title ?? '',
+    detail: '帖子正文、评论与点赞记录会一并删除，且不可恢复。',
+    confirmText: '删除帖子',
+    danger: true,
+  });
+  if (!ok) return;
   await act(async () => { await api.deletePost(id.value); await router.push('/community'); });
+}
+
+async function removeComment(comment: api.Comment) {
+  const ok = await confirmAction({
+    title: comment.parentId ? '删除这条回复？' : '删除这条评论？',
+    body: comment.content.length > 60 ? `${comment.content.slice(0, 60)}…` : comment.content,
+    detail: '删除后不可恢复，楼层内其他内容不受影响。',
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!ok) return;
+  await act(() => api.deleteComment(comment.id));
 }
 </script>
 
@@ -60,8 +80,8 @@ async function removePost() {
     </section>
     <section v-if="post" class="card article"><h2>评论与回答</h2>
       <p v-if="!comments.length">暂无评论。</p>
-      <CommunityComment v-for="c in comments" :key="c.id" :comment="c" :can-delete="canDelete(c)" :can-accept="owner" :logged-in="user.loggedIn" :busy="busy" @like="act(() => api.setLike('comment', c.id, !c.liked))" @remove="act(() => api.deleteComment(c.id))" @accept="act(() => api.acceptComment(c.id, !c.accepted))" @reply="parentId = c.id; expert = false">
-        <div class="children"><CommunityComment v-for="child in c.children" :key="child.id" :comment="child" :can-delete="canDelete(child)" :can-accept="false" :logged-in="user.loggedIn" :busy="busy" @like="act(() => api.setLike('comment', child.id, !child.liked))" @remove="act(() => api.deleteComment(child.id))" /></div>
+      <CommunityComment v-for="c in comments" :key="c.id" :comment="c" :can-delete="canDelete(c)" :can-accept="owner" :logged-in="user.loggedIn" :busy="busy" @like="act(() => api.setLike('comment', c.id, !c.liked))" @remove="removeComment(c)" @accept="act(() => api.acceptComment(c.id, !c.accepted))" @reply="parentId = c.id; expert = false">
+        <div class="children"><CommunityComment v-for="child in c.children" :key="child.id" :comment="child" :can-delete="canDelete(child)" :can-accept="false" :logged-in="user.loggedIn" :busy="busy" @like="act(() => api.setLike('comment', child.id, !child.liked))" @remove="removeComment(child)" /></div>
       </CommunityComment>
       <nav class="actions"><button class="btn ghost sm" :disabled="page <= 1 || loading" @click="page--; load()">上一页</button><span>第 {{ page }} 页 · {{ total }} 层</span><button class="btn ghost sm" :disabled="page * 20 >= total || loading" @click="page++; load()">下一页</button></nav>
       <form v-if="user.loggedIn" @submit.prevent="submit"><p v-if="parentId">回复第 {{ comments.find(c => c.id === parentId)?.floorNo }} 楼 <button class="btn ghost sm" type="button" @click="parentId = ''">取消回复</button></p><label>评论内容（最多 300 字）<textarea v-model="draft" maxlength="300" rows="4" required></textarea></label><label v-if="post.type === 'qa' && !parentId && user.hasPermission('community:comment:expert')"><input v-model="expert" type="checkbox" /> 以专家身份回答</label><template v-if="expert && !parentId"><label>职称<input v-model="title" maxlength="64" /></label><label>机构<input v-model="organization" maxlength="128" /></label></template><button class="btn primary" :disabled="busy || !draft.trim()">发表评论</button></form>

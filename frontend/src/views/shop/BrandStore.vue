@@ -199,7 +199,7 @@ async function collect() {
                 <span>{{ n }}</span>
               </li>
             </ul>
-            <RouterLink to="/ai/tongue" class="sc-cta">
+            <RouterLink to="/health/assessment" class="sc-cta">
               <Icon name="scan" :size="14" />
               <span>完成体质自评，查看体质化选品</span>
             </RouterLink>

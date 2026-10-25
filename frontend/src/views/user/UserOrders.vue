@@ -23,6 +23,7 @@ import {
 } from '@/api/shop-api';
 import { imageFor } from '@/api/shop-assets';
 import { errorMessage } from '@/api/http';
+import { confirmAction } from '@/composables/useConfirm';
 import { useCartStore } from '@/stores/cart';
 import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
@@ -155,7 +156,6 @@ onMounted(loadCounts);
 
 /* ---------- 动作（§4.2.11）：按钮可用性只看 `actions` ---------- */
 const busyId = ref('');
-const confirmId = ref('');
 
 async function run(
   o: OrderCardListVO,
@@ -187,6 +187,13 @@ async function refreshPointsLater() {
 }
 
 async function pay(o: OrderCardListVO) {
+  const ok = await confirmAction({
+    title: '确认支付这笔订单？',
+    body: `订单 ${o.orderNo}，应付 ¥${yuan(o.payAmount)}。`,
+    detail: '当前为开发联调环境，走模拟支付渠道，不会真实扣款。',
+    confirmText: '模拟支付',
+  });
+  if (!ok) return;
   await run(
     o,
     async () => {
@@ -197,12 +204,15 @@ async function pay(o: OrderCardListVO) {
   );
 }
 
-function askCancel(o: OrderCardListVO) {
-  confirmId.value = o.id;
-}
-
-function doCancel(o: OrderCardListVO) {
-  confirmId.value = '';
+async function askCancel(o: OrderCardListVO) {
+  const ok = await confirmAction({
+    title: '取消这笔订单？',
+    body: `订单 ${o.orderNo}，实付 ¥${yuan(o.payAmount)}。`,
+    detail: '取消后库存与已抵扣积分将回补，订单不可恢复。',
+    confirmText: '取消订单',
+    danger: true,
+  });
+  if (!ok) return;
   void run(
     o,
     () => orderCancel(o.id, { code: 'user_cancel', text: '用户主动取消' }),
@@ -214,7 +224,14 @@ function remind(o: OrderCardListVO) {
   void run(o, () => orderRemindShip(o.id), '已提醒商家发货');
 }
 
-function confirmRecv(o: OrderCardListVO) {
+async function confirmRecv(o: OrderCardListVO) {
+  const ok = await confirmAction({
+    title: '确认已收到商品？',
+    body: `订单 ${o.orderNo}，共 ${o.totalQuantity} 件。`,
+    detail: '确认收货后订单完结，积分将在结算完成后到账；如商品有问题请先联系商家。',
+    confirmText: '确认收货',
+  });
+  if (!ok) return;
   void run(o, () => orderConfirmReceipt(o.id), '已确认收货，积分稍后到账');
 }
 
@@ -316,61 +333,52 @@ function itemImage(it: OrderCardItemVO) {
           <div class="oacts">
             <RouterLink class="btn ghost sm" :to="`/user/orders/${o.id}`">订单详情</RouterLink>
 
-            <template v-if="confirmId === o.id">
-              <span class="confirm-tip">确定取消该订单？</span>
-              <button class="btn ghost sm" type="button" @click="confirmId = ''">再想想</button>
-              <button class="btn primary sm" type="button" :disabled="!!busyId" @click="doCancel(o)">
-                确认取消
-              </button>
-            </template>
-            <template v-else>
-              <button
-                v-if="o.actions?.canCancel"
-                class="btn ghost sm"
-                type="button"
-                :disabled="!!busyId"
-                @click="askCancel(o)"
-              >
-                取消订单
-              </button>
-              <button
-                v-if="o.actions?.canPay"
-                class="btn primary sm"
-                type="button"
-                :disabled="!!busyId"
-                @click="pay(o)"
-              >
-                {{ busyId === o.id ? '支付中…' : '立即付款' }}
-              </button>
-              <button
-                v-if="o.actions?.canRemindShip"
-                class="btn ghost sm"
-                type="button"
-                :disabled="!!busyId"
-                @click="remind(o)"
-              >
-                提醒发货
-              </button>
-              <RouterLink
-                v-if="o.status === 'pending_recv'"
-                class="btn ghost sm"
-                :to="`/user/orders/${o.id}`"
-              >
-                查看物流
-              </RouterLink>
-              <button
-                v-if="o.actions?.canConfirm"
-                class="btn primary sm"
-                type="button"
-                :disabled="!!busyId"
-                @click="confirmRecv(o)"
-              >
-                确认收货
-              </button>
-              <template v-if="o.status === 'completed'">
-                <button class="btn ghost sm" type="button" @click="review(o)">写评价</button>
-                <button class="btn primary sm" type="button" @click="reBuy(o)">再次购买</button>
-              </template>
+            <button
+              v-if="o.actions?.canCancel"
+              class="btn ghost sm"
+              type="button"
+              :disabled="!!busyId"
+              @click="askCancel(o)"
+            >
+              取消订单
+            </button>
+            <button
+              v-if="o.actions?.canPay"
+              class="btn primary sm"
+              type="button"
+              :disabled="!!busyId"
+              @click="pay(o)"
+            >
+              {{ busyId === o.id ? '支付中…' : '立即付款' }}
+            </button>
+            <button
+              v-if="o.actions?.canRemindShip"
+              class="btn ghost sm"
+              type="button"
+              :disabled="!!busyId"
+              @click="remind(o)"
+            >
+              提醒发货
+            </button>
+            <RouterLink
+              v-if="o.status === 'pending_recv'"
+              class="btn ghost sm"
+              :to="`/user/orders/${o.id}`"
+            >
+              查看物流
+            </RouterLink>
+            <button
+              v-if="o.actions?.canConfirm"
+              class="btn primary sm"
+              type="button"
+              :disabled="!!busyId"
+              @click="confirmRecv(o)"
+            >
+              确认收货
+            </button>
+            <template v-if="o.status === 'completed'">
+              <button class="btn ghost sm" type="button" @click="review(o)">写评价</button>
+              <button class="btn primary sm" type="button" @click="reBuy(o)">再次购买</button>
             </template>
           </div>
         </footer>
@@ -658,11 +666,6 @@ function itemImage(it: OrderCardItemVO) {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-    }
-
-    .confirm-tip {
-      color: var(--trade);
-      font-size: 12.5px;
     }
   }
 }

@@ -4,31 +4,31 @@ import { http, errorMessage } from '@/api/http';
 import * as authApi from '@/api/auth';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
+import AppModal from '@/components/AppModal.vue';
 import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
 
+/**
+ * 个人中心外壳。
+ *
+ * <p>侧栏从 13 项压到 9 项：优惠券、联系客服、意见反馈三个「本期未开通」的占位行删掉——
+ * 灰掉的行只会让人以为功能坏了，不如不出现。健康组的三个链接改指 `/health/*` 的真实子页面
+ * （原来两个都指 `/health`，点哪个看起来都一样）。
+ *
+ * <p>换头像原来是页头里的一个 `<label>` 包 `input[type=file]`，点下去直接弹系统文件框，
+ * 选错文件没有任何确认余地。这里改成弹窗：先选图、看预览、再上传。
+ */
 useReveal();
 
 const route = useRoute();
 const router = useRouter();
 const user = useUserStore();
+
+const avatarOpen = ref(false);
 const uploading = ref(false);
 const uploadError = ref('');
-async function uploadAvatar(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
-  uploadError.value = '';
-  if (file.size > 5 * 1024 * 1024) { uploadError.value = '头像不能超过 5 MiB'; input.value = ''; return; }
-  uploading.value = true;
-  try {
-    const form = new FormData();
-    form.append('file', file);
-    await http.post('/v1/user/media/avatar', form, { headers: { 'Content-Type': 'multipart/form-data' } });
-    user.applyProfile(await authApi.me());
-  } catch (error) { uploadError.value = errorMessage(error); }
-  finally { uploading.value = false; input.value = ''; }
-}
+const previewUrl = ref('');
+const pickedFile = ref<File | null>(null);
 
 const firstChar = computed(() => (user.nickname || user.account || '海').charAt(0));
 const childTitle = computed(() => (route.meta.title as string) || '账户总览');
@@ -39,8 +39,6 @@ type NavItem = {
   to: string;
   badge?: number;
   exact?: boolean;
-  noActive?: boolean;
-  note?: string;
 };
 
 const groups: { title: string; items: NavItem[] }[] = [
@@ -58,35 +56,80 @@ const groups: { title: string; items: NavItem[] }[] = [
       { label: '我的订单', icon: 'package', to: '/user/orders' },
       { label: '我的收藏', icon: 'star', to: '/user/favorites' },
       { label: '地址管理', icon: 'map-pin', to: '/user/addresses' },
-      { label: '优惠券', icon: 'ticket', to: '', note: '本期未开通' },
     ],
   },
   {
     title: '健康',
     items: [
-      { label: '健康档案', icon: 'pulse', to: '/health' },
-      { label: '体质自评', icon: 'scan', to: '/ai/tongue' },
-      { label: '调理方案', icon: 'list-checks', to: '/health', noActive: true },
-    ],
-  },
-  {
-    title: '服务',
-    items: [
-      { label: '联系客服', icon: 'chat-circle', to: '', note: '本期未开通' },
-      { label: '意见反馈', icon: 'chats-circle', to: '', note: '本期未开通' },
+      { label: '健康档案', icon: 'pulse', to: '/health/profile' },
+      { label: '体征记录', icon: 'heartbeat', to: '/health/vitals' },
+      { label: '调理方案', icon: 'leaf', to: '/health/plan' },
     ],
   },
 ];
 
-const flatLinks = groups
-  .flatMap((g) => g.items)
-  .filter((it) => it.to && !it.noActive);
+const flatLinks = groups.flatMap((g) => g.items);
 
 function isActive(item: NavItem): boolean {
-  if (!item.to || item.noActive) return false;
   const p = route.path;
   if (item.exact) return p === item.to;
   return p === item.to || p.startsWith(`${item.to}/`);
+}
+
+/* ---------- 头像 ---------- */
+function openAvatar() {
+  uploadError.value = '';
+  pickedFile.value = null;
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
+  previewUrl.value = '';
+  avatarOpen.value = true;
+}
+
+function closeAvatar() {
+  if (uploading.value) return;
+  avatarOpen.value = false;
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
+  previewUrl.value = '';
+  pickedFile.value = null;
+}
+
+function pickFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  uploadError.value = '';
+  if (!/^image\/(jpeg|png)$/.test(file.type)) {
+    uploadError.value = '只支持 JPG 或 PNG 图片';
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    uploadError.value = '头像不能超过 5 MiB';
+    return;
+  }
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
+  previewUrl.value = URL.createObjectURL(file);
+  pickedFile.value = file;
+}
+
+async function uploadAvatar() {
+  const file = pickedFile.value;
+  if (!file) return;
+  uploading.value = true;
+  uploadError.value = '';
+  try {
+    const form = new FormData();
+    form.append('file', file);
+    await http.post('/v1/user/media/avatar', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    user.applyProfile(await authApi.me());
+    closeAvatar();
+  } catch (error) {
+    uploadError.value = errorMessage(error);
+  } finally {
+    uploading.value = false;
+  }
 }
 
 async function logout() {
@@ -105,7 +148,10 @@ async function logout() {
 
     <header class="uc-head card reveal">
       <div class="id">
-        <span class="avatar" aria-hidden="true"><img v-if="user.profile?.avatarUrl" :src="user.profile.avatarUrl" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" /><template v-else>{{ firstChar }}</template></span>
+        <span class="avatar" aria-hidden="true">
+          <img v-if="user.profile?.avatarUrl" :src="user.profile.avatarUrl" alt="" />
+          <template v-else>{{ firstChar }}</template>
+        </span>
         <div class="id-main">
           <p class="nick">{{ user.nickname }}</p>
           <div class="id-meta">
@@ -116,8 +162,14 @@ async function logout() {
         </div>
       </div>
       <div class="head-right">
-        <label v-if="user.hasPermission('user:profile:edit')" class="btn ghost sm">{{ uploading ? '正在上传…' : '更换头像' }}<input type="file" accept="image/jpeg,image/png" :disabled="uploading" style="display:none" @change="uploadAvatar" /></label>
-        <p v-if="uploadError" role="alert">{{ uploadError }}</p>
+        <button
+          v-if="user.hasPermission('user:profile:edit')"
+          class="btn ghost sm"
+          type="button"
+          @click="openAvatar"
+        >
+          更换头像
+        </button>
         <button class="btn ghost sm" type="button" @click="logout">退出登录</button>
         <p class="muted">退出后需重新验证手机号才能查看账号数据</p>
       </div>
@@ -129,24 +181,18 @@ async function logout() {
           <section v-for="g in groups" :key="g.title" class="nav-group">
             <h3>{{ g.title }}</h3>
             <div class="group-rows">
-              <template v-for="it in g.items" :key="it.label">
-                <div v-if="!it.to" class="row off">
-                  <Icon :name="it.icon" :size="15" />
-                  <span class="row-label">{{ it.label }}</span>
-                  <em v-if="it.note" class="row-note">{{ it.note }}</em>
-                </div>
-                <RouterLink
-                  v-else
-                  :to="it.to"
-                  class="row"
-                  :class="{ on: isActive(it) }"
-                  :aria-current="isActive(it) ? 'page' : undefined"
-                >
-                  <Icon :name="it.icon" :size="15" />
-                  <span class="row-label">{{ it.label }}</span>
-                  <span v-if="it.badge" class="row-badge num">{{ it.badge }}</span>
-                </RouterLink>
-              </template>
+              <RouterLink
+                v-for="it in g.items"
+                :key="it.label"
+                :to="it.to"
+                class="row"
+                :class="{ on: isActive(it) }"
+                :aria-current="isActive(it) ? 'page' : undefined"
+              >
+                <Icon :name="it.icon" :size="15" />
+                <span class="row-label">{{ it.label }}</span>
+                <span v-if="it.badge" class="row-badge num">{{ it.badge }}</span>
+              </RouterLink>
             </div>
           </section>
         </nav>
@@ -161,7 +207,6 @@ async function logout() {
           >
             <Icon :name="it.icon" :size="14" />
             <span>{{ it.label }}</span>
-            <span v-if="it.badge" class="num">{{ it.badge }}</span>
           </RouterLink>
         </nav>
       </aside>
@@ -170,6 +215,41 @@ async function logout() {
         <RouterView />
       </main>
     </div>
+
+    <AppModal
+      :open="avatarOpen"
+      title="更换头像"
+      description="支持 JPG / PNG，单张不超过 5 MiB。上传后立即生效。"
+      size="sm"
+      :close-on-overlay="!uploading"
+      @close="closeAvatar"
+    >
+      <div class="avatar-form">
+        <div class="preview">
+          <img v-if="previewUrl" :src="previewUrl" alt="待上传头像预览" />
+          <img v-else-if="user.profile?.avatarUrl" :src="user.profile.avatarUrl" alt="当前头像" />
+          <span v-else>{{ firstChar }}</span>
+        </div>
+        <label class="pick">
+          <Icon name="upload-simple" :size="15" />
+          <span>{{ pickedFile ? '重新选择图片' : '选择图片' }}</span>
+          <input type="file" accept="image/jpeg,image/png" :disabled="uploading" @change="pickFile" />
+        </label>
+        <p v-if="pickedFile" class="file-name">{{ pickedFile.name }}</p>
+        <p v-if="uploadError" class="err" role="alert">{{ uploadError }}</p>
+      </div>
+      <template #footer>
+        <button class="btn ghost sm" type="button" :disabled="uploading" @click="closeAvatar">取消</button>
+        <button
+          class="btn primary sm"
+          type="button"
+          :disabled="!pickedFile || uploading"
+          @click="uploadAvatar"
+        >
+          {{ uploading ? '上传中…' : '上传头像' }}
+        </button>
+      </template>
+    </AppModal>
   </div>
 </template>
 
@@ -227,6 +307,13 @@ async function logout() {
     font-size: 22px;
     font-weight: 700;
     flex: none;
+    overflow: hidden;
+
+    img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
   }
 
   .nick {
@@ -364,22 +451,6 @@ async function logout() {
       color: var(--brand);
     }
   }
-
-  &.off {
-    color: var(--ink-3);
-    cursor: not-allowed;
-
-    .row-note {
-      min-width: 0;
-      margin-left: auto;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      font-style: normal;
-      font-size: 11px;
-      color: var(--ink-3);
-    }
-  }
 }
 
 .tabstrip {
@@ -388,6 +459,66 @@ async function logout() {
 
 .uc-main {
   min-width: 0;
+}
+
+/* ---------- 头像弹窗 ---------- */
+.avatar-form {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.preview {
+  display: grid;
+  place-items: center;
+  width: 116px;
+  height: 116px;
+  border-radius: var(--radius-pill);
+  border: 1px dashed var(--line-2);
+  background: var(--surface-2);
+  color: var(--brand);
+  font-size: 40px;
+  font-weight: 700;
+  overflow: hidden;
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+.pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--brand);
+    color: var(--brand);
+  }
+
+  input {
+    display: none;
+  }
+}
+
+.file-name {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+.err {
+  color: var(--trade);
+  font-size: 12.5px;
 }
 
 @media (max-width: 860px) {

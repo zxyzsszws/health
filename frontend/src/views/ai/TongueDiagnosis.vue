@@ -174,10 +174,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="container ai">
+  <div class="ai">
     <header class="ai-head">
-      <div><h1>体质自评</h1><p>当前版本按问卷判定体质倾向，不进行图像识别。结果仅供健康参考，不替代医疗诊断。</p></div>
-      <RouterLink to="/health" class="btn ghost sm">查看健康档案</RouterLink>
+      <div><h2>体质自评</h2><p>当前版本按问卷判定体质倾向，不进行图像识别。结果仅供健康参考，不替代医疗诊断。</p></div>
+      <RouterLink to="/health/profile" class="btn ghost sm">查看健康档案</RouterLink>
     </header>
     <p v-if="loading" class="card">正在加载问卷与记录…</p>
     <div v-else-if="loadError" class="card" role="alert">{{ loadError }} <button class="btn ghost sm" @click="load">重试</button></div>
@@ -208,7 +208,7 @@ onBeforeUnmount(() => {
           </fieldset>
           <p v-if="errorMsg" role="alert" class="error">{{ errorMsg }}</p>
           <button class="btn primary" :disabled="!complete || busy">{{ busy ? `正在判定 ${progress}%` : '提交问卷并判定' }}</button>
-          <p class="note">提交前需先建立健康档案。<RouterLink to="/health">前往档案</RouterLink></p>
+          <p class="note">提交前需先建立健康档案。<RouterLink to="/health/profile">前往档案</RouterLink></p>
         </form>
       </section>
       <div class="results">
@@ -216,7 +216,7 @@ onBeforeUnmount(() => {
           <h2>{{ latest.syndrome }}</h2>
           <p class="note">{{ latest.analyzedAt }} · 问卷自评结果</p>
           <p>{{ latest.summary }}</p>
-          <RouterLink class="btn ghost sm" :to="`/ai/report/${latest.id}`">查看完整体质报告</RouterLink>
+          <RouterLink class="btn ghost sm" :to="`/health/assessment/${latest.id}`">查看完整体质报告</RouterLink>
         </section>
         <section v-else class="card"><h2>尚无体质报告</h2><p class="note">完成左侧问卷后，即可查看九维得分和调理建议。</p></section>
         <section v-if="latest" class="card"><h2>九种体质得分</h2><BaseChart :option="radarOption" height="300px" /></section>
@@ -225,7 +225,7 @@ onBeforeUnmount(() => {
           <p v-if="!history.length" class="note">暂无记录</p>
           <ul class="history">
             <li v-for="record in history" :key="record.id">
-              <RouterLink v-if="record.analysisId" :to="`/ai/report/${record.analysisId}`">{{ record.captureTime }}</RouterLink>
+              <RouterLink v-if="record.analysisId" :to="`/health/assessment/${record.analysisId}`">{{ record.captureTime }}</RouterLink>
               <span v-else>{{ record.captureTime }}</span>
               <span>{{ record.status === 'analyzed' ? '已完成' : record.status === 'failed' ? (record.failReason || '失败') : record.status === 'analyzing' ? `处理中 ${record.progress}%` : '待提交问卷' }}</span>
             </li>
@@ -239,7 +239,7 @@ onBeforeUnmount(() => {
 
 <style scoped lang="scss">
 .ai, .results, .questionnaire { display: grid; gap: 18px; }
-.ai-head { display: flex; justify-content: space-between; gap: 18px; align-items: end; flex-wrap: wrap; h1 { font-size: 26px; } p { color: var(--ink-3); font-size: 13px; margin-top: 6px; } }
+.ai-head { display: flex; justify-content: space-between; gap: 18px; align-items: end; flex-wrap: wrap; h2 { font-size: 19px; font-weight: 700; } p { color: var(--ink-3); font-size: 12px; margin-top: 4px; } }
 .ai-cols { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(0, 1.25fr); gap: 18px; align-items: start; }
 .card { padding: 20px; h2 { font-size: 18px; margin-bottom: 12px; } }
 .viewfinder { aspect-ratio: 4 / 3; border-radius: var(--radius-md); overflow: hidden; background: var(--surface-3); position: relative; img, video { width: 100%; height: 100%; object-fit: cover; } }

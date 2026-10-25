@@ -25,6 +25,7 @@ import { errorMessage } from '@/api/http';
 import { useCartStore } from '@/stores/cart';
 import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
+import { confirmAction } from '@/composables/useConfirm';
 import { num, yuan } from '@/utils/format';
 import type { OrderDetailVO, OrderStatus, TimelineNodeVO } from '@/types/shop-api';
 
@@ -163,7 +164,6 @@ async function saveRemark() {
 
 /* ---------- 动作 ---------- */
 const busy = ref('');
-const askingCancel = ref(false);
 
 async function run(task: () => Promise<void>, done: string) {
   if (busy.value) return;
@@ -199,20 +199,38 @@ async function refreshPointsLater() {
 function pay() {
   const o = order.value;
   if (!o) return;
-  void run(async () => {
-    await prepay(o.id, 'wechat', 0);
-    await mockNotify(o.id);
-  }, '支付已完成');
+  void (async () => {
+    const ok = await confirmAction({
+      title: '确认支付这笔订单？',
+      body: `订单 ${o.orderNo}，应付 ¥${yuan(o.payAmount)}。`,
+      detail: '当前为开发联调环境，走模拟支付渠道，不会真实扣款。',
+      confirmText: '模拟支付',
+    });
+    if (!ok) return;
+    await run(async () => {
+      await prepay(o.id, 'wechat', 0);
+      await mockNotify(o.id);
+    }, '支付已完成');
+  })();
 }
 
 function doCancel() {
   const o = order.value;
   if (!o) return;
-  askingCancel.value = false;
-  void run(
-    () => orderCancel(o.id, { code: 'user_cancel', text: '用户主动取消' }),
-    '订单已取消，库存已回补'
-  );
+  void (async () => {
+    const ok = await confirmAction({
+      title: '取消这笔订单？',
+      body: `订单 ${o.orderNo}，实付 ¥${yuan(o.payAmount)}。`,
+      detail: '取消后库存与已抵扣积分将回补，订单不可恢复。',
+      confirmText: '取消订单',
+      danger: true,
+    });
+    if (!ok) return;
+    await run(
+      () => orderCancel(o.id, { code: 'user_cancel', text: '用户主动取消' }),
+      '订单已取消，库存已回补'
+    );
+  })();
 }
 
 function remind() {
@@ -224,7 +242,16 @@ function remind() {
 function confirmRecv() {
   const o = order.value;
   if (!o) return;
-  void run(() => orderConfirmReceipt(o.id), '已确认收货，积分稍后到账');
+  void (async () => {
+    const ok = await confirmAction({
+      title: '确认已收到商品？',
+      body: `订单 ${o.orderNo}，共 ${o.items.reduce((sum, it) => sum + it.quantity, 0)} 件。`,
+      detail: '确认收货后订单完结，积分将在结算完成后到账；如商品有问题请先联系商家。',
+      confirmText: '确认收货',
+    });
+    if (!ok) return;
+    await run(() => orderConfirmReceipt(o.id), '已确认收货，积分稍后到账');
+  })();
 }
 
 /** 再次购买：按 `skuId` + 数量原样加购（§4.2.5 入参是 skuId）。 */
@@ -484,62 +511,55 @@ function itemImage(skuCode: string | null, imageAlt: string, fileId?: string | n
     </section>
 
     <section class="od-acts reveal">
-      <template v-if="askingCancel">
-        <span class="confirm-tip">确定取消该订单？取消后库存与积分将回补。</span>
-        <button class="btn primary" type="button" :disabled="!!busy" @click="doCancel">确认取消</button>
-        <button class="btn ghost" type="button" @click="askingCancel = false">再想想</button>
-      </template>
-      <template v-else>
-        <button
-          v-if="order.actions?.canPay"
-          class="btn primary"
-          type="button"
-          :disabled="!!busy"
-          @click="pay"
-        >
-          {{ busy ? '处理中…' : '立即付款' }}
-        </button>
-        <button
-          v-if="order.actions?.canCancel"
-          class="btn ghost"
-          type="button"
-          :disabled="!!busy"
-          @click="askingCancel = true"
-        >
-          取消订单
-        </button>
-        <button
-          v-if="order.actions?.canRemindShip"
-          class="btn ghost"
-          type="button"
-          :disabled="!!busy"
-          @click="remind"
-        >
-          提醒发货
-        </button>
-        <button
-          v-if="order.actions?.canConfirm"
-          class="btn primary"
-          type="button"
-          :disabled="!!busy"
-          @click="confirmRecv"
-        >
-          确认收货
-        </button>
-        <button
-          v-if="order.status === 'completed'"
-          class="btn ghost"
-          type="button"
-          @click="review"
-        >
-          写评价
-        </button>
-        <button class="btn ghost" type="button" @click="reBuy">再次购买</button>
-        <button v-if="order.invoice" class="btn ghost" type="button" @click="invoiceTip">
-          查看发票
-        </button>
-        <RouterLink class="btn ghost" to="/user/orders">返回订单列表</RouterLink>
-      </template>
+      <button
+        v-if="order.actions?.canPay"
+        class="btn primary"
+        type="button"
+        :disabled="!!busy"
+        @click="pay"
+      >
+        {{ busy ? '处理中…' : '立即付款' }}
+      </button>
+      <button
+        v-if="order.actions?.canCancel"
+        class="btn ghost"
+        type="button"
+        :disabled="!!busy"
+        @click="doCancel"
+      >
+        取消订单
+      </button>
+      <button
+        v-if="order.actions?.canRemindShip"
+        class="btn ghost"
+        type="button"
+        :disabled="!!busy"
+        @click="remind"
+      >
+        提醒发货
+      </button>
+      <button
+        v-if="order.actions?.canConfirm"
+        class="btn primary"
+        type="button"
+        :disabled="!!busy"
+        @click="confirmRecv"
+      >
+        确认收货
+      </button>
+      <button
+        v-if="order.status === 'completed'"
+        class="btn ghost"
+        type="button"
+        @click="review"
+      >
+        写评价
+      </button>
+      <button class="btn ghost" type="button" @click="reBuy">再次购买</button>
+      <button v-if="order.invoice" class="btn ghost" type="button" @click="invoiceTip">
+        查看发票
+      </button>
+      <RouterLink class="btn ghost" to="/user/orders">返回订单列表</RouterLink>
     </section>
   </div>
 </template>
@@ -983,11 +1003,6 @@ function itemImage(skuCode: string | null, imageAlt: string, fileId?: string | n
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-
-  .confirm-tip {
-    color: var(--trade);
-    font-size: 12.5px;
-  }
 
   .btn {
     cursor: pointer;

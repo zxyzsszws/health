@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
+import AppModal from '@/components/AppModal.vue';
 import { useCartStore } from '@/stores/cart';
 import { useReveal } from '@/composables/useReveal';
+import { confirmAction } from '@/composables/useConfirm';
 import { maskPhone } from '@/utils/format';
 import { errorMessage } from '@/api/http';
 import {
@@ -16,6 +18,13 @@ import {
 } from '@/api/user-api';
 import type { AddressSaveRequest, AddressVO, RegionVO } from '@/types/api';
 
+/**
+ * 地址管理（§4.1.4）。
+ *
+ * <p>新增/编辑原来是页面内展开的一整块表单，会把地址列表推到屏幕外；这里改成弹窗，
+ * 列表始终在原地。删除原来是「点一次变红、再点一次才删」的两段式按钮，现在统一走
+ * `confirmAction`，文案里带上收件人与地址，避免误删。
+ */
 useReveal();
 
 const cart = useCartStore();
@@ -25,11 +34,9 @@ const loading = ref(false);
 const loadError = ref('');
 const tags = ['家', '公司', '父母'];
 
-type Mode = 'idle' | 'add' | 'edit';
-const mode = ref<Mode>('idle');
+const formOpen = ref(false);
 const editingId = ref('');
 const submitting = ref(false);
-const confirmDel = ref('');
 const busyId = ref('');
 
 const form = reactive({
@@ -67,6 +74,8 @@ const errors = computed(() => {
 
 const isValid = computed(() => Object.values(errors.value).every((m) => !m));
 const regionFullName = computed(() => picked.value.map((r) => r.name).join(' '));
+const isEditing = computed(() => editingId.value !== '');
+const modalTitle = computed(() => (isEditing.value ? '编辑收货地址' : '新增收货地址'));
 
 function show(key: keyof typeof touched) {
   return (touched[key] || attempted.value) && errors.value[key];
@@ -107,13 +116,9 @@ function resetForm() {
 }
 
 async function startAdd() {
-  if (mode.value === 'add') {
-    mode.value = 'idle';
-    return;
-  }
   editingId.value = '';
   resetForm();
-  mode.value = 'add';
+  formOpen.value = true;
   await loadProvinces();
 }
 
@@ -127,12 +132,13 @@ async function startEdit(a: AddressVO) {
   form.isDefault = a.isDefault;
   touched.receiver = touched.phone = touched.region = touched.detail = false;
   attempted.value = false;
-  mode.value = 'edit';
+  formOpen.value = true;
   await loadChain(a.regionId);
 }
 
 function closeForm() {
-  mode.value = 'idle';
+  if (submitting.value) return;
+  formOpen.value = false;
   editingId.value = '';
   picked.value = [];
   cols.value = [];
@@ -223,7 +229,7 @@ async function submit() {
   if (!isValid.value) return;
   submitting.value = true;
   try {
-    if (mode.value === 'edit') {
+    if (isEditing.value) {
       const updated = await updateAddress(editingId.value, payload());
       list.value = list.value.map((a) => (a.id === updated.id ? updated : a));
       toast('地址已更新');
@@ -232,7 +238,8 @@ async function submit() {
       toast('地址已添加');
     }
     await load(); // 默认地址的互斥由服务端事务保证，重新拉一次最省心
-    closeForm();
+    formOpen.value = false;
+    editingId.value = '';
   } catch (error) {
     toast(errorMessage(error));
   } finally {
@@ -253,18 +260,18 @@ async function makeDefault(id: string) {
   }
 }
 
-async function askDel(id: string) {
-  if (confirmDel.value !== id) {
-    confirmDel.value = id;
-    window.setTimeout(() => {
-      if (confirmDel.value === id) confirmDel.value = '';
-    }, 3000);
-    return;
-  }
-  confirmDel.value = '';
-  busyId.value = id;
+async function askDel(a: AddressVO) {
+  const ok = await confirmAction({
+    title: '删除这个收货地址？',
+    body: `${a.receiver} ${maskPhone(a.phone)}`,
+    detail: `${a.regionFullName} ${a.detail}${a.isDefault ? '（当前默认地址）' : ''}。删除后不可撤销，未下单的结算页需重新选择地址。`,
+    confirmText: '删除地址',
+    danger: true,
+  });
+  if (!ok) return;
+  busyId.value = a.id;
   try {
-    await deleteAddress(id);
+    await deleteAddress(a.id);
     await load();
     toast('地址已删除');
   } catch (error) {
@@ -285,7 +292,7 @@ onMounted(load);
         <p>共 <b class="num">{{ list.length }}</b> 个收货地址，默认地址用于下单。</p>
       </div>
       <button class="btn primary sm" type="button" @click="startAdd">
-        <Icon :name="mode === 'add' ? 'x' : 'plus'" :size="14" />{{ mode === 'add' ? '取消新增' : '新增地址' }}
+        <Icon name="plus" :size="14" />新增地址
       </button>
     </div>
 
@@ -294,10 +301,57 @@ onMounted(load);
       <button class="lnk" type="button" @click="load">重试</button>
     </p>
 
-    <div class="adr-grid">
-      <section v-if="mode !== 'idle'" class="card aform">
-        <h2>{{ mode === 'edit' ? '编辑地址' : '新增地址' }}</h2>
+    <div v-if="loading" class="card pad" role="status">正在加载收货地址…</div>
 
+    <div v-else class="adr-grid">
+      <article v-for="a in list" :key="a.id" class="card acard">
+        <header class="ac-head">
+          <p class="ac-name">
+            {{ a.receiver }}
+            <span class="ac-phone num">{{ maskPhone(a.phone) }}</span>
+          </p>
+          <span v-if="a.addressTag" class="chip">{{ a.addressTag }}</span>
+          <span v-if="a.isDefault" class="tag-jade def-badge">默认</span>
+        </header>
+        <p class="ac-addr">{{ a.regionFullName }} {{ a.detail }}</p>
+        <footer class="ac-foot hairline-top">
+          <button class="lnk" type="button" :disabled="busyId === a.id" @click="startEdit(a)">编辑</button>
+          <button
+            class="lnk"
+            type="button"
+            :disabled="a.isDefault || busyId === a.id"
+            @click="makeDefault(a.id)"
+          >
+            {{ a.isDefault ? '当前默认' : '设为默认' }}
+          </button>
+          <button
+            class="lnk del"
+            type="button"
+            :disabled="busyId === a.id"
+            @click="askDel(a)"
+          >
+            {{ busyId === a.id ? '处理中…' : '删除' }}
+          </button>
+        </footer>
+      </article>
+    </div>
+
+    <div v-if="!loading && !list.length && !loadError" class="empty adr-empty">
+      <Icon name="map-pin" :size="30" />
+      <strong>还没有收货地址</strong>
+      <span>添加一个地址，下单时可直接选择。</span>
+      <button class="btn primary sm" type="button" @click="startAdd">新增第一个收货地址</button>
+    </div>
+
+    <AppModal
+      :open="formOpen"
+      :title="modalTitle"
+      description="地址会保存到账号，换设备登录同样可见。"
+      size="md"
+      :close-on-overlay="!submitting"
+      @close="closeForm"
+    >
+      <form class="aform" @submit.prevent="submit">
         <div class="field">
           <label for="ad-name">收件人</label>
           <input
@@ -394,57 +448,14 @@ onMounted(load);
           <input v-model="form.isDefault" type="checkbox" />
           <span>设为默认收货地址</span>
         </label>
-
-        <div class="form-foot">
-          <p class="note">地址会保存到账号，换设备登录同样可见</p>
-          <div class="fbtns">
-            <button class="btn ghost sm" type="button" @click="closeForm">取消</button>
-            <button class="btn primary sm" type="button" :disabled="submitting" @click="submit">
-              {{ submitting ? '保存中' : '保存地址' }}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <article v-for="a in list" :key="a.id" class="card acard">
-        <header class="ac-head">
-          <p class="ac-name">
-            {{ a.receiver }}
-            <span class="ac-phone num">{{ maskPhone(a.phone) }}</span>
-          </p>
-          <span v-if="a.addressTag" class="chip">{{ a.addressTag }}</span>
-          <span v-if="a.isDefault" class="tag-jade def-badge">默认</span>
-        </header>
-        <p class="ac-addr">{{ a.regionFullName }} {{ a.detail }}</p>
-        <footer class="ac-foot hairline-top">
-          <button class="lnk" type="button" :disabled="busyId === a.id" @click="startEdit(a)">编辑</button>
-          <button
-            class="lnk"
-            type="button"
-            :disabled="a.isDefault || busyId === a.id"
-            @click="makeDefault(a.id)"
-          >
-            {{ a.isDefault ? '当前默认' : '设为默认' }}
-          </button>
-          <button
-            class="lnk del"
-            :class="{ warn: confirmDel === a.id }"
-            type="button"
-            :disabled="busyId === a.id"
-            @click="askDel(a.id)"
-          >
-            {{ confirmDel === a.id ? '确认删除' : '删除' }}
-          </button>
-        </footer>
-      </article>
-    </div>
-
-    <div v-if="!loading && !list.length && !loadError" class="empty adr-empty">
-      <Icon name="map-pin" :size="30" />
-      <strong>还没有收货地址</strong>
-      <span>添加一个地址，下单时可直接选择。</span>
-      <button class="btn primary sm" type="button" @click="startAdd">新增第一个收货地址</button>
-    </div>
+      </form>
+      <template #footer>
+        <button class="btn ghost sm" type="button" :disabled="submitting" @click="closeForm">取消</button>
+        <button class="btn primary sm" type="button" :disabled="submitting" @click="submit">
+          {{ submitting ? '保存中…' : '保存地址' }}
+        </button>
+      </template>
+    </AppModal>
   </div>
 </template>
 
@@ -455,6 +466,12 @@ onMounted(load);
 }
 
 .sec-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+
   h1 {
     font-size: 22px;
     font-weight: 700;
@@ -488,6 +505,12 @@ onMounted(load);
     cursor: pointer;
     text-decoration: underline;
   }
+}
+
+.card.pad {
+  padding: 16px 18px;
+  color: var(--ink-3);
+  font-size: 12.5px;
 }
 
 .adr-grid {
@@ -561,24 +584,13 @@ onMounted(load);
     &.del:hover {
       color: var(--trade);
     }
-
-    &.warn {
-      color: var(--trade);
-      font-weight: 600;
-    }
   }
 }
 
+/* 弹窗内的表单：只有它自己滚动，弹窗高度不会随错误提示跳动 */
 .aform {
-  padding: 18px 20px;
-  border-color: var(--brand-line);
-  grid-column: span 2;
-
-  h2 {
-    margin-bottom: 14px;
-    font-size: 16px;
-    font-weight: 700;
-  }
+  display: grid;
+  gap: 0;
 }
 
 .field {
@@ -600,7 +612,7 @@ onMounted(load);
     padding: 0 12px;
     border: 1px solid var(--line-2);
     border-radius: var(--radius-pill);
-    background: var(--surface);
+    background: var(--surface-2);
     color: var(--ink);
     font-size: 14px;
 
@@ -685,29 +697,10 @@ onMounted(load);
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 4px;
   color: var(--ink-2);
   font-size: 13px;
   cursor: pointer;
-}
-
-.form-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-  margin-top: 6px;
-
-  .note {
-    color: var(--ink-3);
-    font-size: 12px;
-  }
-
-  .fbtns {
-    display: flex;
-    gap: 8px;
-  }
 }
 
 .adr-empty {
@@ -719,10 +712,6 @@ onMounted(load);
 @media (max-width: 860px) {
   .adr-grid {
     grid-template-columns: 1fr;
-  }
-
-  .aform {
-    grid-column: span 1;
   }
 }
 </style>

@@ -2,14 +2,15 @@
 /**
  * 商城首页（§8.1 `/shop`）。
  *
+ * <p>只承担商城职责：分类/Banner/快捷入口/楼层/店铺/推荐。账户相关的「你好 xxx、积分、
+ * 四个订单快捷」与健康相关的「体质自评卡、体质套组」原来看起来都像首页主内容，
+ * 实际属于个人中心与健康专区，已整体移出——首页越短，功能越好找。
+ *
  * 数据来源全部切真：
  * - Banner 为静态内容；快捷入口 key 跟随 home-config；套组为空时不制造搭配或合计价。
  * - 楼层标题与分类 id 来自 `GET /shop/product/home-config`，楼层商品走 `GET /shop/product?categoryId=`。
  * - 「猜你喜欢」走 `GET /shop/product/recommend`，加载更多退化为按页追加列表。
  * - 入驻品牌走 `GET /shop/shop`（v1.5 种子 1 家），跳转用数字主键。
- *
- * §8.2 删除项：`findProduct(id)` 查表、`products.filter(category !== ...)` 的本地分楼层、
- * `shopForProduct` 品牌名匹配——全部改由后端 id 驱动。
  */
 import { computed, onMounted, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
@@ -20,25 +21,12 @@ import { promoTiles, quickEntries } from '@/api/shop';
 import { constitutionKit, homeConfig, listProducts, listShops, recommend } from '@/api/shop-api';
 import { sceneFor } from '@/api/shop-assets';
 import { errorMessage } from '@/api/http';
-import { getLatestAnalysis } from '@/api/ai';
-import type { TongueAnalysis } from '@/types/ai';
 import { useReveal } from '@/composables/useReveal';
 import { useCartStore } from '@/stores/cart';
-import { useUserStore } from '@/stores/user';
 import type { HomeFloorVO, ProductCardVO, ShopVO } from '@/types/shop-api';
 
-const user = useUserStore();
 const cart = useCartStore();
-const latestAnalysis = ref<TongueAnalysis | null>(null);
-const analysisError = ref('');
 useReveal();
-
-const orderShortcuts = [
-  { label: '待付款', icon: 'clock', to: '/user/orders?status=pending_pay' },
-  { label: '待发货', icon: 'package', to: '/user/orders?status=pending_ship' },
-  { label: '待收货', icon: 'truck', to: '/user/orders?status=pending_recv' },
-  { label: '全部订单', icon: 'list-checks', to: '/user/orders' },
-];
 
 /** 首层快捷词必须能在 `keyword` 模糊匹配（name + subtitle）下命中商品，否则会跳到空列表。 */
 const floorKeywords = ['陈皮', '枸杞', '足浴', '灵芝', '血压'];
@@ -49,7 +37,12 @@ const floorProducts = ref<ProductCardVO[][]>([]);
 const homeLoading = ref(true);
 const homeError = ref('');
 const entryKeys = ref<string[]>([]);
-const shownEntries = computed(() => quickEntries.filter(entry => entryKeys.value.includes(entry.key)));
+/** home-config 里也含体质自评/体征记录这类健康入口；首页只展示商城内的目的地。 */
+const shownEntries = computed(() =>
+  quickEntries.filter(
+    (entry) => entryKeys.value.includes(entry.key) && entry.to.startsWith('/shop')
+  )
+);
 const kitProducts = ref<ProductCardVO[]>([]);
 const kitLoading = ref(true);
 const kitError = ref('');
@@ -145,10 +138,6 @@ async function loadShops() {
 }
 
 onMounted(() => {
-  if (user.loggedIn) {
-    void getLatestAnalysis().then((value) => { latestAnalysis.value = value; })
-      .catch((e) => { analysisError.value = errorMessage(e); });
-  }
   void loadKits();
   void loadFloors();
   void loadFeed();
@@ -161,40 +150,9 @@ onMounted(() => {
     <section class="hero">
       <CategoryRail />
       <div class="hero-stage"><BannerCarousel /></div>
-      <aside class="service">
-        <div class="service-user">
-          <span class="avatar"><img v-if="user.profile?.avatarUrl" :src="user.profile.avatarUrl" alt="头像" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" /><template v-else>{{ user.nickname.slice(0, 1) || '?' }}</template></span>
-          <div class="service-id">
-            <p class="service-name">你好，{{ user.nickname }}</p>
-            <p class="service-sub">{{ user.level }} · <span class="num">{{ user.points }}</span> 积分</p>
-          </div>
-          <RouterLink v-if="!user.loggedIn" class="btn ghost sm sign" to="/login">登录</RouterLink>
-        </div>
-
-        <div class="service-orders">
-          <RouterLink v-for="o in orderShortcuts" :key="o.label" :to="o.to" class="shortcut">
-            <Icon :name="o.icon" :size="19" />
-            <span>{{ o.label }}</span>
-          </RouterLink>
-        </div>
-
-        <div class="service-tongue">
-          <template v-if="latestAnalysis">
-            <p class="st-lead">上次自评 {{ latestAnalysis.analyzedAt.slice(5, 10) }}</p>
-            <p class="st-main">{{ latestAnalysis.syndrome }}</p>
-          </template>
-          <p v-else class="st-meta">{{ analysisError || (user.loggedIn ? '尚无体质自评报告' : '登录后查看体质报告') }}</p>
-          <RouterLink to="/ai/tongue" class="btn primary sm block">体质自评</RouterLink>
-        </div>
-
-        <div class="service-help">
-          <Icon name="stethoscope" :size="15" />
-          <span>在线问诊与客服会话尚未开放</span>
-        </div>
-      </aside>
     </section>
 
-    <section class="entries card">
+    <section v-if="shownEntries.length" class="entries card">
       <RouterLink v-for="e in shownEntries" :key="e.key" :to="e.to" class="entry">
         <span class="entry-icon"><Icon :name="e.icon" :size="20" /></span>
         <span class="entry-label">{{ e.label }}</span>
@@ -216,7 +174,7 @@ onMounted(() => {
       <header class="floor-head">
         <div>
           <h2>{{ floor.title }}</h2>
-          <p>{{ idx === 1 ? '查看家用监测商品，读数需手工录入健康档案' : '商品信息与价格以服务端实时数据为准' }}</p>
+          <p>{{ idx === 1 ? '家用监测设备，读数需手工录入健康专区' : '商品信息与价格以服务端实时数据为准' }}</p>
         </div>
         <ul v-if="idx === 0" class="floor-keys">
           <li v-for="k in floorKeywords" :key="k">
@@ -224,10 +182,10 @@ onMounted(() => {
           </li>
         </ul>
         <RouterLink
-          :to="idx === 1 ? '/health' : `/shop/list?cat=${floor.categoryIds[0]}`"
+          :to="`/shop/list?cat=${floor.categoryIds[0]}`"
           class="floor-more"
         >
-          {{ idx === 1 ? '我的档案' : '查看全部' }} <Icon name="arrow-right" :size="14" />
+          查看全部 <Icon name="arrow-right" :size="14" />
         </RouterLink>
       </header>
 
@@ -241,14 +199,14 @@ onMounted(() => {
           </div>
         </article>
 
-        <article v-else class="connect">
-          <h3>手工记录，查看趋势</h3>
+        <article v-else class="note-card">
+          <h3>家用监测怎么选</h3>
           <ol>
-            <li><span class="step">1</span>使用设备完成测量</li>
-            <li><span class="step">2</span>手工录入体征记录</li>
-            <li><span class="step">3</span>在档案中查看历史趋势</li>
+            <li><span class="step">1</span>先确认测量部位与量程</li>
+            <li><span class="step">2</span>对照商品页规格与配件</li>
+            <li><span class="step">3</span>读数自行记录，设备直连尚未开放</li>
           </ol>
-          <p class="connect-note">设备直连、自动同步与短信预警尚未开放。</p>
+          <p class="note-card-foot">设备自动同步与短信预警尚未开放；商品不作为医疗诊断依据。</p>
         </article>
 
         <ProductCard v-for="p in floorProducts[idx] ?? []" :key="p.id" :product="p" />
@@ -302,8 +260,8 @@ onMounted(() => {
           <h2>猜你喜欢</h2>
           <p>平台在售商品推荐；当前不根据个人健康数据自动选品</p>
         </div>
-        <RouterLink to="/ai/tongue" class="floor-more">
-          体质自评 <Icon name="arrow-right" :size="14" />
+        <RouterLink to="/shop/list" class="floor-more">
+          全部商品 <Icon name="arrow-right" :size="14" />
         </RouterLink>
       </header>
 
@@ -363,130 +321,18 @@ onMounted(() => {
   }
 }
 
-/* ---------- hero ---------- */
+/* ---------- hero ----------
+   两列：分类侧栏 + 轮播。原来的第三列放账户卡、订单快捷与体质自评卡，
+   那些内容已归位到顶栏头像菜单与健康专区，首页不再重复一遍。 */
 .hero {
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr) 244px;
+  grid-template-columns: 216px minmax(0, 1fr);
   gap: 14px;
   padding-top: 4px;
 }
 
 .hero-stage {
   min-width: 0;
-}
-
-.service {
-  display: grid;
-  grid-template-rows: auto auto 1fr auto;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-}
-
-.service-user {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: 10px;
-
-  .avatar {
-    display: grid;
-    place-items: center;
-    width: 38px;
-    height: 38px;
-    border-radius: var(--radius-pill);
-    background: var(--brand);
-    color: var(--on-brand);
-    font-size: 17px;
-    font-weight: 700;
-  }
-
-  .sign {
-    grid-column: 2;
-    justify-self: start;
-  }
-}
-
-.service-name {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.service-sub {
-  color: var(--ink-3);
-  font-size: 12px;
-}
-
-.service-orders {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-  padding: 6px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-
-.shortcut {
-  display: grid;
-  justify-items: center;
-  gap: 3px;
-  padding: 6px 0;
-  border-radius: var(--radius-sm);
-  color: var(--ink-2);
-  font-size: 11px;
-
-  :deep(svg) {
-    color: var(--ink-3);
-  }
-
-  &:hover {
-    background: var(--brand-tint);
-    color: var(--brand);
-
-    :deep(svg) {
-      color: var(--brand);
-    }
-  }
-}
-
-.service-tongue {
-  align-self: start;
-  padding: 12px;
-  border-radius: var(--radius-md);
-  background: var(--brand-tint);
-  border: 1px solid var(--brand-line);
-
-  .st-lead {
-    color: var(--ink-3);
-    font-size: 11.5px;
-  }
-
-  .st-main {
-    margin: 2px 0 4px;
-    color: var(--brand);
-    font-size: 15px;
-    font-weight: 700;
-  }
-
-  .st-meta {
-    margin-bottom: 10px;
-    color: var(--ink-2);
-    font-size: 11.5px;
-  }
-}
-
-.service-help {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--ink-3);
-  font-size: 11.5px;
-
-  :deep(svg) {
-    color: var(--brand);
-  }
 }
 
 .btn.block {
@@ -653,165 +499,54 @@ onMounted(() => {
   }
 }
 
-.connect {
+.note-card {
   display: grid;
   align-content: start;
   gap: 12px;
   padding: 18px;
+  border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  background: var(--brand);
-  color: var(--on-brand);
+  background: var(--surface-2);
 
   h3 {
-    font-size: 18px;
+    font-size: 16px;
     font-weight: 700;
   }
 
   ol {
     display: grid;
     gap: 8px;
-    font-size: 13px;
+    color: var(--ink-2);
+    font-size: 12.5px;
   }
 
   li {
     display: flex;
     align-items: center;
     gap: 9px;
-    opacity: 0.92;
   }
 
   .step {
     display: grid;
     place-items: center;
+    flex: none;
     width: 20px;
     height: 20px;
     border-radius: var(--radius-pill);
-    background: rgba(255, 255, 255, 0.16);
+    background: var(--brand-tint);
+    color: var(--brand);
     font-size: 11px;
     font-weight: 700;
   }
 }
 
-.connect-note {
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.2);
-  font-size: 11.5px;
-  opacity: 0.8;
-}
-
-/* ---------- kits (horizontal snap) ---------- */
-.drag-hint {
-  color: var(--ink-3);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.kit-track {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(258px, 1fr);
-  gap: 14px;
-  overflow-x: auto;
-  padding-bottom: 10px;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-2) transparent;
-
-  &::-webkit-scrollbar {
-    height: 6px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    border-radius: var(--radius-pill);
-    background: var(--line-2);
-  }
-
-  &::-webkit-scrollbar-thumb:hover {
-    background: var(--brand-line);
-  }
-
-  &::-webkit-scrollbar-button {
-    display: none;
-  }
-
-  > li {
-    scroll-snap-align: start;
-  }
-}
-
-.kit {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-}
-
-.kit-icon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-md);
-  background: var(--brand-tint);
-  color: var(--brand);
-}
-
-.kit h3 {
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.kit-line {
-  color: var(--ink-3);
-  font-size: 12.5px;
-  line-height: 1.55;
-}
-
-.kit-items {
-  display: flex;
-  gap: 6px;
-  margin: 4px 0;
-
-  li {
-    width: 42px;
-    height: 42px;
-    border-radius: var(--radius-sm);
-    overflow: hidden;
-    background: var(--surface-3);
-
-    img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-  }
-}
-
-.kit-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+.note-card-foot {
   margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid var(--line);
-
-  .kit-sum {
-    font-size: 11.5px;
-    color: var(--ink-3);
-
-    .price {
-      font-size: 15px;
-    }
-  }
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.6;
 }
 
 /* ---------- brands ---------- */
@@ -953,10 +688,6 @@ onMounted(() => {
 }
 
 @media (max-width: 1080px) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr) 240px;
-  }
-
   .entries {
     grid-template-columns: repeat(4, 1fr);
     row-gap: 6px;
@@ -965,7 +696,7 @@ onMounted(() => {
   .floor-body.two {
     grid-template-columns: repeat(2, 1fr);
 
-    .connect {
+    .note-card {
       grid-column: span 2;
     }
   }
@@ -974,10 +705,6 @@ onMounted(() => {
 @media (max-width: 860px) {
   .hero {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .service {
-    grid-template-rows: none;
   }
 
   .feed-grid {
@@ -1004,7 +731,7 @@ onMounted(() => {
   }
 
   .floor-body.one .promo,
-  .floor-body.two .connect {
+  .floor-body.two .note-card {
     grid-column: span 2;
   }
 
@@ -1013,10 +740,6 @@ onMounted(() => {
   }
 
   .entries {
-    grid-template-columns: repeat(4, 1fr);
-  }
-
-  .service-orders {
     grid-template-columns: repeat(4, 1fr);
   }
 }

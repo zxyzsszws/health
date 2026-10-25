@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { listSessions, revokeSession } from '@/api/user-api';
 import { errorMessage } from '@/api/http';
+import { confirmAction } from '@/composables/useConfirm';
 import { dateTime } from '@/utils/format';
 import { useUserStore } from '@/stores/user';
 import type { UserSession } from '@/types/api';
@@ -47,7 +48,14 @@ function changePage(next: number) {
 
 async function revoke(row: UserSession) {
   if (pending.value || !canRevoke()) return;
-  if (!window.confirm('确认撤销此会话的续期权限？该设备后续需要重新登录。')) return;
+  const ok = await confirmAction({
+    title: '撤销这个会话的续期权限？',
+    body: row.deviceInfo || '未记录设备信息',
+    detail: `IP ${row.ip || '未记录'} · 最近使用 ${dateTime(row.lastUsedAt)}。该设备后续需要重新登录；已签发的 access token 在到期前仍可能可用。`,
+    confirmText: '撤销续期',
+    danger: true,
+  });
+  if (!ok) return;
   pending.value = row.id;
   error.value = '';
   message.value = '';

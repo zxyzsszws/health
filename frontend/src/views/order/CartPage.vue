@@ -20,6 +20,7 @@ import { imageFor } from '@/api/shop-assets';
 import { useCartStore } from '@/stores/cart';
 import { useUserStore } from '@/stores/user';
 import { useReveal } from '@/composables/useReveal';
+import { confirmAction } from '@/composables/useConfirm';
 import { num, yuan } from '@/utils/format';
 import type { CartLineVO, ProductCardVO } from '@/types/shop-api';
 
@@ -27,8 +28,6 @@ const cart = useCartStore();
 const user = useUserStore();
 const router = useRouter();
 useReveal();
-
-const pending = ref<'' | 'bulk' | 'clear'>('');
 
 const allSelected = computed(() => cart.allSelected);
 const lowStock = computed(() => cart.lowStockThreshold);
@@ -74,10 +73,57 @@ function groupSelected(lines: CartLineVO[]): boolean {
   return lines.length > 0 && lines.every((l) => l.checked);
 }
 
+/** 批量/清空确认的忙碌标记，防止确认框连点重复提交。 */
+const busy = ref(false);
+
 function confirmPending() {
-  if (pending.value === 'bulk') void cart.removeSelected();
-  if (pending.value === 'clear') void cart.clear();
-  pending.value = '';
+  void (async () => {
+    const ok = await confirmAction({
+      title: '清空购物车？',
+      body: `将移除全部 ${cart.lines.length} 件商品。`,
+      detail: '清空后不可恢复，已选中的商品也会一并移除。',
+      confirmText: '清空',
+      danger: true,
+    });
+    if (!ok) return;
+    busy.value = true;
+    try {
+      await cart.clear();
+    } finally {
+      busy.value = false;
+    }
+  })();
+}
+
+function confirmBulk() {
+  void (async () => {
+    const selected = cart.selectedCount;
+    if (!selected) return;
+    const ok = await confirmAction({
+      title: `删除选中的 ${selected} 件商品？`,
+      body: '仅移除已勾选的条目，未勾选的商品保留。',
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
+    busy.value = true;
+    try {
+      await cart.removeSelected();
+    } finally {
+      busy.value = false;
+    }
+  })();
+}
+
+async function removeLine(line: CartLineVO) {
+  const ok = await confirmAction({
+    title: '从购物车移除这件商品？',
+    body: `${line.name} ${line.specText}，数量 ${line.quantity}。`,
+    confirmText: '移除',
+    danger: true,
+  });
+  if (!ok) return;
+  await cart.remove(line.skuId);
 }
 
 function shopTag(type: string) {
@@ -152,7 +198,7 @@ function goLogin() {
         <span>先把日常喝的茶饮和家里要用的监测设备收进来，结算时会自动按店铺分组。</span>
         <div class="empty-act">
           <RouterLink to="/shop" class="btn primary sm">去逛商城</RouterLink>
-          <RouterLink to="/ai/tongue" class="btn ghost sm">按体质选品</RouterLink>
+          <RouterLink to="/health/assessment" class="btn ghost sm">按体质选品</RouterLink>
         </div>
       </div>
     </div>
@@ -290,7 +336,7 @@ function goLogin() {
                         type="button"
                         class="icon-btn"
                         :aria-label="`删除 ${l.name}`"
-                        @click="cart.remove(l.skuId)"
+                        @click="removeLine(l)"
                       >
                         <Icon name="trash" :size="16" />
                       </button>
@@ -302,21 +348,9 @@ function goLogin() {
 
             <div v-if="cart.selectedCount" class="bulk">
               <p class="b-info">已选 <b class="num">{{ cart.selectedCount }}</b> 件</p>
-              <div v-if="!pending" class="b-acts">
-                <button class="btn ghost sm" type="button" @click="pending = 'bulk'">批量删除</button>
-                <button class="btn ghost sm" type="button" @click="pending = 'clear'">清空购物车</button>
-              </div>
-              <div v-else class="b-confirm" role="alert">
-                <Icon name="warning-circle" :size="15" />
-                <span>
-                  {{
-                    pending === 'bulk'
-                      ? `确认删除选中的 ${cart.selectedCount} 件商品？`
-                      : '确认清空购物车里的全部商品？'
-                  }}
-                </span>
-                <button class="btn primary sm" type="button" @click="confirmPending">确认</button>
-                <button class="btn ghost sm" type="button" @click="pending = ''">取消</button>
+              <div class="b-acts">
+                <button class="btn ghost sm" type="button" :disabled="busy" @click="confirmBulk">批量删除</button>
+                <button class="btn ghost sm" type="button" :disabled="busy" @click="confirmPending">清空购物车</button>
               </div>
             </div>
           </div>
@@ -801,19 +835,6 @@ function goLogin() {
     margin-left: auto;
     display: flex;
     gap: 8px;
-  }
-
-  .b-confirm {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--ink-2);
-    font-size: 12.5px;
-
-    :deep(svg) {
-      color: var(--brand);
-    }
   }
 }
 

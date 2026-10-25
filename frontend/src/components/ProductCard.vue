@@ -93,7 +93,7 @@ async function addToCart() {
           <Icon name="cart-simple" :size="14" />
           <span>{{ adding ? '加入中' : '加入购物车' }}</span>
         </button>
-        <RouterLink to="/ai/tongue" class="ask">看体质匹配</RouterLink>
+        <RouterLink to="/health/assessment" class="ask">看体质匹配</RouterLink>
       </div>
       <button v-else class="btn primary sm add" type="button" :disabled="adding" @click="addToCart">
         <Icon name="cart-simple" :size="14" />

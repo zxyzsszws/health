@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import Icon from '@/components/Icon.vue';
 import * as api from '@/api/health';
 import { ApiError, errorMessage } from '@/api/http';
+import { confirmAction } from '@/composables/useConfirm';
 import type { ExamItem, ExamItemSaveRequest, ExamReportDetail, ExamReportSaveRequest } from '@/types/health';
 const route = useRoute(), router = useRouter();
 const id = computed(() => String(route.params.id ?? ''));
@@ -47,14 +48,22 @@ async function save() {
       numericValue: decimal(item.numericValue), refLow: decimal(item.refLow), refHigh: decimal(item.refHigh), sortOrder: index })) };
     const result = await (isNew.value ? api.createExamReport(payload) : api.updateExamReport(id.value, payload));
     editing.value = false;
-    if (isNew.value) await router.replace('/health/report/' + result.id);
+    if (isNew.value) await router.replace('/health/reports/' + result.id);
     else { report.value = result; previous.value = null; compareOn.value = false; }
   } catch (e) { writeError.value = errorMessage(e); } finally { saving.value = false; }
 }
 async function remove() {
-  if (!report.value || !window.confirm('确认删除这份报告及全部指标项？此操作不可撤销。')) return;
+  if (!report.value) return;
+  const ok = await confirmAction({
+    title: '删除这份体检报告？',
+    body: `${report.value.hospital || '机构未填写'} · ${report.value.reportDate} · ${report.value.itemCount} 项指标`,
+    detail: '报告与全部指标项会一并删除，操作不可撤销。如需留档，请先在体检机构原始报告上备份。',
+    confirmText: '删除报告',
+    danger: true,
+  });
+  if (!ok) return;
   deleting.value = true; writeError.value = '';
-  try { await api.deleteExamReport(report.value.id); await router.push('/health'); }
+  try { await api.deleteExamReport(report.value.id); await router.push('/health/reports'); }
   catch (e) { writeError.value = errorMessage(e); } finally { deleting.value = false; }
 }
 const compareOn = ref(false), comparing = ref(false), compareError = ref(''), compareLoaded = ref(false);
@@ -89,11 +98,11 @@ watch(id, () => { compareLoaded.value = false; comparing.value = false; compareE
 </script>
 
 <template>
-  <div class="container report-page">
-    <nav class="crumbs" aria-label="面包屑"><RouterLink to="/health">健康档案</RouterLink><Icon name="caret-right" :size="12" /><span>{{ isNew ? '录入报告' : '报告详情' }}</span></nav>
+  <div class="report-page">
+    <nav class="crumbs" aria-label="面包屑"><RouterLink to="/health/reports">体检报告</RouterLink><Icon name="caret-right" :size="12" /><span>{{ isNew ? '录入报告' : '报告详情' }}</span></nav>
     <div v-if="loading" class="card empty" role="status">正在加载报告…</div>
     <div v-else-if="loadError" class="card empty" role="alert"><strong>{{ loadError }}</strong><button class="btn ghost sm" @click="load">重试</button></div>
-    <div v-else-if="notFound" class="card empty"><Icon name="file-text" :size="28" /><strong>未找到这份报告</strong><span>报告不存在，或不属于当前账号。</span><RouterLink class="btn ghost sm" to="/health">回到健康档案</RouterLink></div>
+    <div v-else-if="notFound" class="card empty"><Icon name="file-text" :size="28" /><strong>未找到这份报告</strong><span>报告不存在，或不属于当前账号。</span><RouterLink class="btn ghost sm" to="/health/reports">回到报告列表</RouterLink></div>
     <form v-else-if="editing" class="card block report-form" @submit.prevent="save">
       <header class="block-head"><h2>{{ isNew ? '录入体检报告' : '编辑体检报告' }}</h2><span class="note">仅支持手工录入；指标项将整组保存。</span></header>
       <div class="form-grid"><label>报告编号<input v-model="form.reportNo" maxlength="64" /></label><label>体检机构<input v-model="form.hospital" maxlength="128" /></label><label>报告日期<input v-model="form.reportDate" type="date" required /></label></div>
@@ -106,11 +115,11 @@ watch(id, () => { compareLoaded.value = false; comparing.value = false; compareE
         <label>西医解读<textarea v-model="item.westernInterpretation" rows="2" maxlength="512" /></label><label>中医解读<textarea v-model="item.tcmInterpretation" rows="2" maxlength="512" /></label>
         <button type="button" class="btn ghost sm" @click="form.items.splice(index, 1)">移除此指标</button>
       </fieldset>
-      <p v-if="writeError" role="alert">{{ writeError }}</p><div class="form-actions"><button class="btn sm" :disabled="saving">{{ saving ? '保存中…' : '保存报告' }}</button><RouterLink v-if="isNew && !saving" class="btn ghost sm" to="/health">取消</RouterLink><button v-else-if="!isNew" type="button" class="btn ghost sm" :disabled="saving" @click="editing = false">取消</button></div>
+      <p v-if="writeError" role="alert">{{ writeError }}</p><div class="form-actions"><button class="btn sm" :disabled="saving">{{ saving ? '保存中…' : '保存报告' }}</button><RouterLink v-if="isNew && !saving" class="btn ghost sm" to="/health/reports">取消</RouterLink><button v-else-if="!isNew" type="button" class="btn ghost sm" :disabled="saving" @click="editing = false">取消</button></div>
     </form>
     <div v-else-if="report" class="rp-cols">
       <div class="rp-main">
-        <section class="card head"><header class="head-top"><div><p class="eyebrow"><Icon name="file-text" :size="13" />体检报告 · {{ report.reportNo || report.id }}</p><h1>{{ report.hospital || '机构未填写' }}</h1><p class="meta">{{ report.reportDate }}</p></div><div class="head-count"><p><span class="num">{{ report.itemCount }}</span><em>项目数</em></p><p class="bad"><span class="num">{{ report.abnormalCount }}</span><em>异常数</em></p></div></header>
+        <section class="card head"><header class="head-top"><div><p class="eyebrow"><Icon name="file-text" :size="13" />体检报告 · {{ report.reportNo || report.id }}</p><h2 class="report-title">{{ report.hospital || '机构未填写' }}</h2><p class="meta">{{ report.reportDate }}</p></div><div class="head-count"><p><span class="num">{{ report.itemCount }}</span><em>项目数</em></p><p class="bad"><span class="num">{{ report.abnormalCount }}</span><em>异常数</em></p></div></header>
           <p class="summary">{{ report.summary || '暂无报告摘要' }}</p><p v-if="report.conclusion" class="summary">机构结论：{{ report.conclusion }}</p>
           <div class="head-acts"><button class="btn ghost sm" :disabled="comparing" :aria-expanded="compareOn" @click="compare"><Icon name="shuffle" :size="14" />对比上次</button><button v-if="report.source === 'manual'" class="btn ghost sm" :disabled="deleting" @click="startEdit">编辑报告</button><button class="btn ghost sm" :disabled="deleting" @click="remove">{{ deleting ? '删除中…' : '删除报告' }}</button><button class="btn ghost sm" disabled title="当前版本未开通 PDF 导出">导出 PDF（未开通）</button></div><p v-if="writeError" role="alert">{{ writeError }}</p>
           <div v-if="compareOn" class="cmp"><h3>与上次报告对比</h3><p v-if="comparing" role="status">正在查找历史报告…</p><p v-else-if="compareError" role="alert">{{ compareError }}<button class="btn ghost sm" @click="compareOn = false; compare()">重试</button></p><p v-else-if="!previous" class="note">没有更早的报告。</p><template v-else><p class="note">上次报告 {{ previous.reportDate }} · {{ previous.hospital || '机构未填写' }}</p><ul><li v-for="row in compareRows" :key="row.cur.id"><span class="chip">{{ row.cur.shortName }}</span><span class="cnum num">{{ row.prev.itemValue }}</span><Icon name="arrow-right" :size="12" /><span class="cnum num">{{ row.cur.itemValue }}</span><em class="num" :class="{ trade: isWorse(row.cur, row.delta) }">{{ row.delta > 0 ? '+' : '' }}{{ Number(row.delta.toFixed(4)) }} {{ row.cur.unit }}</em></li></ul><p v-if="!compareRows.length" class="note">没有同机构、同项目组、同单位且具备数值结果的可比指标。</p></template><p class="note">仅对同机构的同类数值项目计算差值，不推导诊断结论。</p></div>
@@ -119,7 +128,7 @@ watch(id, () => { compareLoaded.value = false; comparing.value = false; compareE
           <ul class="rows"><li v-for="it in shown" :key="it.id" class="row" :class="{ abn: it.abnormalFlag !== 'normal' }"><button class="row-btn" :aria-expanded="Boolean(open[it.id])" :aria-controls="'d-' + it.id" @click="open[it.id] = !open[it.id]"><span class="rname">{{ it.itemName }} <span class="chip">{{ it.shortName }}</span></span><span class="rval"><b class="num" :class="it.abnormalFlag !== 'normal' ? 'trade' : 'ink'">{{ it.itemValue }}</b><i>{{ it.unit }} · {{ flags[it.abnormalFlag] }}</i><Icon :name="open[it.id] ? 'caret-down' : 'caret-right'" :size="12" /></span></button><div v-if="open[it.id]" :id="'d-' + it.id" class="rdetail"><dl><div><dt>参考范围</dt><dd>{{ it.refText || '未提供' }}</dd></div><div><dt>西医解读</dt><dd>{{ it.westernInterpretation || '未提供解读' }}</dd></div><div><dt>中医视角</dt><dd>{{ it.tcmInterpretation || '未提供解读' }}</dd></div></dl><p class="note">解读来自报告记录，仅供参考，不构成诊断。</p></div></li></ul><p v-if="!shown.length" class="note">该筛选下暂无项目。</p>
         </section>
       </div>
-      <aside class="rp-side"><section class="card block source"><header class="block-head"><h2>数据来源</h2></header><ul><li><Icon name="file-text" :size="14" /><span>{{ report.source === 'manual' ? '本人手工录入' : report.source }} · {{ report.parseStatus }}</span></li><li><Icon name="clock" :size="14" /><span>创建时间 {{ report.createdAt }}</span></li><li v-if="report.parsedAt"><Icon name="list-checks" :size="14" /><span>处理时间 {{ report.parsedAt }}</span></li></ul><p class="note">请与体检机构原始报告核对，不根据缺失数据推导结论。</p></section><section class="card block"><header class="block-head"><h2>健康管理</h2></header><p class="note">本页不自动生成复查日期或治疗建议。复查与诊疗请遵医嘱。</p><RouterLink class="btn ghost sm wide" to="/health">查看健康档案与生效方案</RouterLink></section></aside>
+      <aside class="rp-side"><section class="card block source"><header class="block-head"><h2>数据来源</h2></header><ul><li><Icon name="file-text" :size="14" /><span>{{ report.source === 'manual' ? '本人手工录入' : report.source }} · {{ report.parseStatus }}</span></li><li><Icon name="clock" :size="14" /><span>创建时间 {{ report.createdAt }}</span></li><li v-if="report.parsedAt"><Icon name="list-checks" :size="14" /><span>处理时间 {{ report.parsedAt }}</span></li></ul><p class="note">请与体检机构原始报告核对，不根据缺失数据推导结论。</p></section><section class="card block"><header class="block-head"><h2>健康管理</h2></header><p class="note">本页不自动生成复查日期或治疗建议。复查与诊疗请遵医嘱。</p><RouterLink class="btn ghost sm wide" to="/health/plan">查看调理方案</RouterLink><RouterLink class="btn ghost sm wide" to="/health/profile">查看健康档案</RouterLink></section></aside>
     </div>
   </div>
 </template>
@@ -149,7 +158,7 @@ watch(id, () => { compareLoaded.value = false; comparing.value = false; compareE
 .head { padding: 20px 22px; }
 .head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
 .eyebrow { display: flex; align-items: center; gap: 6px; color: var(--brand); font-size: 11.5px; font-weight: 600; }
-.head h1 { margin-top: 6px; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+.head h1, .head .report-title { margin-top: 6px; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
 .meta { margin-top: 4px; color: var(--ink-3); font-size: 12px; }
 .head-count { display: flex; gap: 18px; }
 .head-count p { display: grid; justify-items: center; }
@@ -226,7 +235,8 @@ watch(id, () => { compareLoaded.value = false; comparing.value = false; compareE
 }
 
 @media (max-width: 640px) {
-  .head h1 { font-size: 19px; }
+  .head h1,
+  .head .report-title { font-size: 19px; }
   .head-count { width: 100%; justify-content: flex-start; }
   .tl-title { flex-direction: column; gap: 2px; }
 }

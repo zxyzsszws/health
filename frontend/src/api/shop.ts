@@ -11,10 +11,10 @@ export const promoTiles = sceneImages;
 export interface QuickEntry { key: string; label: string; icon: string; to: string; hint?: string }
 /** home-config 下发 key 后只渲染此处已支持的入口，未知 key 不伪造跳转。 */
 export const quickEntries: QuickEntry[] = [
-  { key: 'tongue', label: '体质自评', icon: 'scan', to: '/ai/tongue', hint: '九维问卷' },
-  { key: 'blood-pressure', label: '体征记录', icon: 'pulse', to: '/health', hint: '手工录入' },
+  { key: 'tongue', label: '体质自评', icon: 'scan', to: '/health/assessment', hint: '九维问卷' },
+  { key: 'blood-pressure', label: '体征记录', icon: 'pulse', to: '/health/vitals', hint: '手工录入' },
   { key: 'tea', label: '养生茶饮', icon: 'leaf', to: '/shop/list?cat=1' },
   { key: 'moxa', label: '艾灸理疗', icon: 'first-aid', to: '/shop/list?cat=3' },
-  { key: 'profile', label: '健康档案', icon: 'file-text', to: '/health' },
+  { key: 'profile', label: '健康档案', icon: 'file-text', to: '/health/profile' },
   { key: 'community', label: '养生社区', icon: 'chats-circle', to: '/community' },
 ];

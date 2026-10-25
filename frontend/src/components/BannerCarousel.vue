@@ -51,7 +51,7 @@ onBeforeUnmount(stop);
         <div class="slide-copy">
           <h2>{{ b.title }}</h2>
           <p>{{ b.body }}</p>
-          <RouterLink :to="i === 2 ? '/ai/tongue' : '/shop/list'" class="btn lg primary">
+          <RouterLink :to="i === 2 ? '/health/assessment' : '/shop/list'" class="btn lg primary">
             <span>{{ b.action }}</span>
             <Icon name="arrow-right" :size="16" />
           </RouterLink>

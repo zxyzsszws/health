@@ -34,6 +34,8 @@ const router = createRouter({
         ...health,
         ...ai,
         ...community,
+        // 健康专区改版后的旧路径：报告从 /health/report/:id 迁到 /health/reports/:id
+        { path: '/health/report/:id', redirect: (to) => `/health/reports/${to.params.id}` },
         {
           path: '/403',
           name: 'forbidden',

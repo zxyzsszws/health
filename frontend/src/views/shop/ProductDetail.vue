@@ -424,7 +424,7 @@ watch(id, () => {
           <div v-if="detail.matching.length" class="match">
             <div class="match-head">
               <h2>体质匹配</h2>
-              <RouterLink to="/ai/tongue" class="match-again">
+              <RouterLink to="/health/assessment" class="match-again">
                 <Icon name="scan" :size="13" /> 体质自评
               </RouterLink>
             </div>

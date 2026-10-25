@@ -174,15 +174,15 @@ const { cards: favProducts } = useCards(favIds);
         <span v-if="latestAnalysis" class="chip">{{ latestAnalysis.analyzedAt }}</span>
       </div>
       <p v-if="healthError" class="stats-error" role="alert">{{ healthError }}</p>
-      <p v-if="!latestAnalysis" class="stats-loading">暂无报告，<RouterLink to="/ai/tongue">前往体质自评</RouterLink></p>
+      <p v-if="!latestAnalysis" class="stats-loading">暂无报告，<RouterLink to="/health/assessment">前往体质自评</RouterLink></p>
       <div v-else class="tongue">
         <div class="tg-main">
           <p class="tg-syn">{{ latestAnalysis.syndrome }}</p>
           <p class="tg-line">{{ latestAnalysis.summary }}</p>
         </div>
         <div class="tg-act">
-          <RouterLink class="btn primary sm" :to="`/ai/report/${latestAnalysis.id}`">看报告</RouterLink>
-          <RouterLink class="btn ghost sm" to="/ai/tongue">复测</RouterLink>
+          <RouterLink class="btn primary sm" :to="`/health/assessment/${latestAnalysis.id}`">看报告</RouterLink>
+          <RouterLink class="btn ghost sm" to="/health/assessment">复测</RouterLink>
         </div>
       </div>
     </section>
@@ -190,7 +190,7 @@ const { cards: favProducts } = useCards(favIds);
     <section class="card ov-block reveal" aria-labelledby="vt-h">
       <div class="sec-head">
         <h2 id="vt-h">体征摘要</h2>
-        <RouterLink class="more" to="/health">全部指标<Icon name="arrow-right" :size="14" /></RouterLink>
+        <RouterLink class="more" to="/health/vitals">全部指标<Icon name="arrow-right" :size="14" /></RouterLink>
       </div>
       <div class="vitals">
         <div v-for="v in shownVitals" :key="v.type" class="vital hairline-top">
